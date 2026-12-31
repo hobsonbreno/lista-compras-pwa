@@ -473,10 +473,10 @@ function render(){
     <div class="panel">
       <h2 style="margin:0">Planejamento da compra</h2>
       <p class="dim" style="font-size:14px;margin:4px 0">Defina quanto a família pode gastar; eu vou abatendo a cada item pego.</p>
-      <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;text-align:center;margin-top:8px">
-        <div style="background:var(--alt);border-radius:16px;padding:8px"><span class="meta">META</span><b style="font-size:18px">${state.budgetGoal!=null?money(state.budgetGoal):"—"}</b></div>
-        <div style="background:var(--alt);border-radius:16px;padding:8px"><span class="meta">JÁ PEGOU</span><b style="font-size:18px">${money(t.pickedSum)}</b></div>
-        <div style="background:var(--alt);border-radius:16px;padding:8px"><span class="meta">RESTA DO LIMITE</span><b style="font-size:${state.budgetGoal!=null&&t.pickedSum-state.budgetGoal>0.005?"14px":"18px"};color:${state.budgetGoal!=null&&t.pickedSum-state.budgetGoal>0.005?"var(--danger)":state.budgetGoal!=null&&Math.abs(state.budgetGoal-t.pickedSum)<=0.005?"var(--warn)":"var(--ok)"}">${state.budgetGoal!=null?(t.pickedSum-state.budgetGoal>0.005?"passou "+money(t.pickedSum-state.budgetGoal):money(state.budgetGoal-t.pickedSum)):"—"}</b></div>
+      <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;text-align:center;margin-top:8px">
+        <div style="background:var(--alt);border-radius:16px;padding:8px 4px;min-width:0"><span class="meta" style="font-size:11px;font-weight:700">META</span><b style="display:block;font-size:clamp(13px,4.2vw,18px);white-space:nowrap">${state.budgetGoal!=null?money(state.budgetGoal):"—"}</b></div>
+        <div style="background:var(--alt);border-radius:16px;padding:8px 4px;min-width:0"><span class="meta" style="font-size:11px;font-weight:700">JÁ PEGOU</span><b style="display:block;font-size:clamp(13px,4.2vw,18px);white-space:nowrap">${money(t.pickedSum)}</b></div>
+        <div style="background:var(--alt);border-radius:16px;padding:8px 4px;min-width:0"><span class="meta" style="font-size:11px;font-weight:700">RESTA DO LIMITE</span><b style="display:block;white-space:nowrap;font-size:${state.budgetGoal!=null&&t.pickedSum-state.budgetGoal>0.005?"clamp(11px,3.4vw,14px)":"clamp(13px,4.2vw,18px)"};color:${state.budgetGoal!=null&&t.pickedSum-state.budgetGoal>0.005?"var(--danger)":state.budgetGoal!=null&&Math.abs(state.budgetGoal-t.pickedSum)<=0.005?"var(--warn)":"var(--ok)"}">${state.budgetGoal!=null?(t.pickedSum-state.budgetGoal>0.005?"passou "+money(t.pickedSum-state.budgetGoal):money(state.budgetGoal-t.pickedSum)):"—"}</b></div>
       </div>
       ${state.budgetGoal!=null&&state.budgetGoal>0?`<div class="bar" role="progressbar" aria-label="Uso da meta" aria-valuenow="${Math.min(100,Math.round(t.pickedSum/state.budgetGoal*100))}" aria-valuemin="0" aria-valuemax="100"><div style="width:${Math.min(100,t.pickedSum/state.budgetGoal*100)}%;${t.pickedSum>state.budgetGoal?"background:var(--danger)":""}"></div></div>`:""}
       ${budgetAlertHtml(state.budgetGoal,t.pickedSum,"subtotal")}${budgetAlertHtml(state.budgetGoal,state.checkoutValue,"caixa")}
@@ -2682,7 +2682,7 @@ function openReceipt(){
             <span class="name" style="white-space:normal;font-weight:800"><span class="badge ok">⚠ NÃO BATE · ${kindLabel[d.kind]}</span> ${esc(d.title)}</span>
             <b style="color:${d.value>0?"var(--danger)":"var(--ok)"};white-space:nowrap;font-size:18px">${d.value>0?"+":""}${money(d.value)}</b>
           </div>
-          <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;text-align:center;margin-top:8px">
+          <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;text-align:center;margin-top:8px">
             <div style="background:var(--surface);border-radius:12px;padding:8px"><span class="meta">NA SUA LISTA</span><b>${esc(d.plannedText||"—")}</b></div>
             <div style="background:var(--surface);border-radius:12px;padding:8px"><span class="meta">NA NOTA</span><b>${esc(d.receiptText||"—")}</b></div>
             <div style="background:var(--surface);border-radius:12px;padding:8px"><span class="meta">DIFERENÇA</span><b style="color:${d.value>0?"var(--danger)":"var(--ok)"}">${d.value>0?"+":""}${money(d.value)}</b></div>
