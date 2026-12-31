@@ -8,10 +8,10 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <style>
-  :root{--bg:#f4f7f2;--surface:#fff;--alt:#eaf1e7;--text:#14231a;--dim:#5b6b60;--border:#d7e2d4;--accent:#15803d;--on-accent:#fff;--warn:#b45309;--warnbg:#fef3c7;--danger:#dc2626;--dangerbg:#fee2e2;--ok:#15803d;--okbg:#dcfce7}
+  :root{--bg:#edf2ea;--surface:#fff;--alt:#e6efe3;--text:#14231a;--dim:#5b6b60;--border:#cfddcb;--shadow:0 1px 2px rgba(20,35,26,.05),0 8px 24px rgba(20,35,26,.06);--accent:#15803d;--on-accent:#fff;--warn:#b45309;--warnbg:#fef3c7;--danger:#dc2626;--dangerbg:#fee2e2;--ok:#15803d;--okbg:#dcfce7}
   @media (prefers-color-scheme:dark){:root{--bg:#0d1510;--surface:#16211a;--alt:#1d2c22;--text:#ecf4ee;--dim:#9db3a4;--border:#2a3d30;--accent:#22c55e;--on-accent:#04150a;--warn:#fbbf24;--warnbg:#3a2c07;--danger:#f87171;--dangerbg:#450a0a;--ok:#4ade80;--okbg:#052e16}}
-  *{box-sizing:border-box} body{margin:0;font-family:system-ui,-apple-system,sans-serif;background:var(--bg);color:var(--text)}
-  main{max-width:760px;margin:0 auto;padding:16px 16px 220px}
+  *{box-sizing:border-box} body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--text);line-height:1.45;letter-spacing:-.005em;-webkit-font-smoothing:antialiased} h1,h2,h3{letter-spacing:-.02em;line-height:1.2} button{transition:background-color .15s ease,color .15s ease,transform .1s ease} button:active{transform:scale(.99)} @media (prefers-reduced-motion:reduce){button{transition:none}button:active{transform:none}} :focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+  main{max-width:760px;margin:0 auto;padding:20px 16px 240px} .panel{background:var(--surface);border:1px solid var(--border);border-radius:24px;padding:18px;margin-bottom:14px;box-shadow:var(--shadow)} .toolcard{background:var(--surface);border:1px solid var(--border);border-radius:24px;padding:18px;text-align:left;box-shadow:var(--shadow)} .toolcard.wide{grid-column:1/-1}
   button{font:inherit;min-height:44px;cursor:pointer;border:0;background:none;color:inherit}
   input,select{font:inherit;font-size:16px;min-height:44px}
   .big{font-size:30px;font-weight:800} .dim{color:var(--dim)} .bar{height:12px;border-radius:99px;background:var(--alt);overflow:hidden;margin:8px 0}
@@ -19,7 +19,7 @@
   .pill{border-radius:99px;padding:8px 16px;font-weight:600;background:var(--alt)} .pill.on{background:var(--accent);color:var(--on-accent)}
   h2{font-size:20px;margin:28px 0 8px;display:flex;align-items:center;gap:8px} h2 .count{color:var(--dim);font-size:16px}
   h2 .spacer{flex:1} .iconbtn{width:44px;height:44px;border-radius:99px;color:var(--dim);font-size:18px}
-  ul{list-style:none;margin:0;padding:0;background:var(--surface);border-radius:16px;overflow:hidden}
+  ul{list-style:none;margin:0;padding:0;background:var(--surface);border:1px solid var(--border);border-radius:20px;overflow:hidden;box-shadow:var(--shadow)}
   li+li{border-top:1px solid var(--border)}
   .row{display:flex;align-items:center;gap:12px;padding:8px 12px}
   .check{width:48px;height:48px;flex:none;border-radius:14px;border:3px solid var(--border);font-size:26px;color:transparent}
@@ -43,15 +43,15 @@
   .stepper b{width:40px;text-align:center;font-size:20px}
   .addrow{display:flex;gap:8px;margin-top:8px} .addrow input{flex:1;border:1px dashed var(--border);border-radius:12px;background:transparent;color:var(--text);padding:8px 12px}
   .addrow button{border-radius:12px;background:var(--alt);padding:0 16px;font-weight:700}
-  footer{position:fixed;left:0;right:0;bottom:0;background:var(--surface);border-top:1px solid var(--border);padding-bottom:calc(env(safe-area-inset-bottom) + 8px);box-shadow:0 -4px 24px rgba(0,0,0,.08);z-index:10}
+  footer{position:fixed;left:0;right:0;bottom:0;background:var(--surface);border-top:1px solid var(--border);padding-bottom:calc(env(safe-area-inset-bottom) + 8px);box-shadow:0 -8px 32px rgba(20,35,26,.12);z-index:10}
   .foot{max-width:760px;margin:0 auto;padding:12px 12px;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));align-items:stretch;gap:6px}
   .foot .total{grid-column:1/-1;min-width:0} .foot .total b{font-size:34px;display:block;white-space:nowrap;line-height:1.1}
-  .foot .btn{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;height:64px;font-size:12px;line-height:1;padding:0;min-width:0;overflow:hidden;white-space:nowrap}
+  .foot .btn{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;height:64px;font-size:12px;line-height:1;padding:0;min-width:0;overflow:hidden;white-space:nowrap;border:1px solid var(--border);border-radius:18px}
   .foot .btn .ic{font-size:18px;line-height:1}
   .foot .btn .lb{max-width:100%;overflow:hidden;text-overflow:ellipsis}
   .btn{border-radius:16px;padding:0 8px;height:56px;font-weight:800;font-size:16px;background:var(--alt)}
   .btn.primary{background:var(--accent);color:var(--on-accent)} .btn.on{background:var(--accent);color:var(--on-accent)}
-  #checkout{max-width:760px;margin:0 auto;padding:12px 16px;border-bottom:1px solid var(--border);display:none;max-height:45dvh;overflow-y:auto;overscroll-behavior:contain}
+  #checkout{max-width:760px;margin:0 auto;padding:14px 16px;border-bottom:1px solid var(--border);display:none;max-height:42dvh;overflow-y:auto;overscroll-behavior:contain;background:var(--surface)}
   .modal{position:fixed;inset:0;z-index:50;overflow-y:auto;overscroll-behavior:contain;background:var(--bg);display:none}
   body.modal-open{overflow:hidden;overscroll-behavior:none}
   .modal .inner{max-width:560px;margin:0 auto;padding:16px 16px 40px}
@@ -104,6 +104,7 @@
 <div class="modal" id="prices"><div class="inner" id="pricesInner"></div></div>
 <div class="modal" id="receipt"><div class="inner" id="receiptInner"></div></div>
 <div class="modal" id="identify"><div class="inner" id="identifyInner"></div></div>
+<div class="modal" id="purchases"><div class="inner" id="purchasesInner"></div></div>
 
 <script src="https://cdn.jsdelivr.net/npm/@zxing/library@0.21.3/umd/index.min.js"></script>
 <script>
@@ -136,14 +137,14 @@ const decText=(n,d=2)=> n==null?"":n.toFixed(d).replace(".",",");
 const subtotal=i=> i.pricing==="weight"&&i.pricePerKg!=null ? (i.weightKg||0)*i.pricePerKg : i.qty*(i.unitPrice||0);
 const hasPrice=i=> i.unitPrice!=null||(i.weightKg!=null&&i.pricePerKg!=null);
 
-function newItem(name,pricing="unit"){return{id:uid(),name,brand:"",size:"",qty:1,unitPrice:null,measureType:"unidade",packageSize:null,pricePerBase:null,unitsPerPackage:null,packageType:"unidade",innerUnitLabel:"",pricing,weightKg:null,tareKg:null,pricePerKg:null,barcode:"",aisle:"",store:"",specs:"",expiry:"",imageUrl:null,videoId:null,checked:false};}
+function newItem(name,pricing="unit"){return{id:uid(),name,brand:"",size:"",qty:1,unitPrice:null,measureType:"unidade",packageSize:null,pricePerBase:null,unitsPerPackage:null,packageType:"unidade",innerUnitLabel:"",pricing,weightKg:null,tareKg:null,pricePerKg:null,barcode:"",aisle:"",store:"",specs:"",expiry:"",imageUrl:null,videoId:null,checked:false,saved:false};}
 const baseLabel=t=>(t==="g"||t==="kg")?"kg":"L";
 function packageBase(type,size){ if(size==null||size<=0) return null; if(type==="g"||type==="ml") return size/1000; if(type==="kg"||type==="L") return size; return null; }
 function computePerBase(type,size,price){ const b=packageBase(type,size); return (b==null||price==null)?null:price/b; }
 function parseSizeText(text){ const m=String(text).trim().toLowerCase().match(/([\d.,]+)\s*(kg|g|ml|l)\b/); if(!m) return null; const a=parseDec(m[1]); if(a==null||a<=0) return null; return{measureType:m[2]==="l"?"L":m[2],packageSize:a}; }
 function initialState(){
   const cat=(name,items)=>({id:uid(),name,items:items.map(([n,p])=>newItem(n,p||"unit"))});
-  return {checkoutValue:null,budgetGoal:null,compareOptions:[],currentStore:"",sharePricesOptIn:false,stores:[],storeLocations:[],priceHistory:[],receiptCheck:null,categories:[
+  return {checkoutValue:null,budgetGoal:null,compareOptions:[],currentStore:"",sharePricesOptIn:false,stores:[],storeLocations:[],priceHistory:[],receiptCheck:null,purchases:[],receiptTargetPurchaseId:"",categories:[
     cat("Higiene e limpeza",[["Papel higiênico"],["Papel toalha"],["Sabão para lavar roupa"],["Detergente"],["Água sanitária"]]),
     cat("Descartáveis",[["Prato descartável"]]),
     cat("Mercearia",[["Arroz"],["Farinha"],["Macarrão"],["Batata palha"],["Lata de milho"],["Azeitona"],["Creme de cebola"]]),
@@ -160,12 +161,16 @@ if(state.budgetGoal===undefined) state.budgetGoal=null;
 if(!Array.isArray(state.compareOptions)) state.compareOptions=[];
 if(state.receiptCheck===undefined) state.receiptCheck=null;
 if(state.receiptCheck&&state.receiptCheck.contingency===undefined) state.receiptCheck.contingency=false;
+if(state.receiptCheck&&state.receiptCheck.purchaseId===undefined) state.receiptCheck.purchaseId="";
+if(!Array.isArray(state.purchases)) state.purchases=[];
+if(state.receiptTargetPurchaseId===undefined) state.receiptTargetPurchaseId="";
 if(state.currentStore===undefined) state.currentStore="";
 if(state.sharePricesOptIn===undefined) state.sharePricesOptIn=false;
 if(!Array.isArray(state.stores)) state.stores=[];
 if(!Array.isArray(state.storeLocations)) state.storeLocations=[];
 if(!Array.isArray(state.priceHistory)) state.priceHistory=[];
-for(const c of state.categories) for(const i of c.items){ i.measureType=i.measureType||"unidade"; if(i.packageSize===undefined)i.packageSize=null; if(i.pricePerBase===undefined)i.pricePerBase=null; if(i.specs===undefined)i.specs=""; if(i.unitsPerPackage===undefined)i.unitsPerPackage=null; if(!i.packageType)i.packageType="unidade"; if(i.innerUnitLabel===undefined)i.innerUnitLabel=""; if(i.store===undefined)i.store=""; }
+for(const c of state.categories) for(const i of c.items){ i.measureType=i.measureType||"unidade"; if(i.packageSize===undefined)i.packageSize=null; if(i.pricePerBase===undefined)i.pricePerBase=null; if(i.specs===undefined)i.specs=""; if(i.unitsPerPackage===undefined)i.unitsPerPackage=null; if(!i.packageType)i.packageType="unidade"; if(i.innerUnitLabel===undefined)i.innerUnitLabel=""; if(i.store===undefined)i.store=""; if(i.saved===undefined)i.saved=false; }
+for(const purchase of state.purchases){ if(purchase.receipt===undefined)purchase.receipt=null; if(purchase.receipt&&purchase.receipt.purchaseId===undefined)purchase.receipt.purchaseId=purchase.id; for(const i of purchase.items||[]) if(i.saved===undefined)i.saved=false; }
 if(state.discardedReceiptNotice===undefined) state.discardedReceiptNotice=false;
 // Relatorio guardado de leitura antiga lixo/OCR (loja impossivel ou
 // tributo/pagamento como item) e invalidado ao abrir, nao exibido como
@@ -187,12 +192,17 @@ if(state.discardedReceiptNotice===undefined) state.discardedReceiptNotice=false;
   state.priceHistory=(state.priceHistory||[]).filter(e=>isPlausibleStoreName(e.store));
   for(const c of state.categories) for(const i of c.items)
     if((i.store||"").trim()&&!isPlausibleStoreName(i.store)) i.store="";
+  for(const purchase of state.purchases||[]){
+    const pr=purchase.receipt;
+    if(pr&&(((pr.store||"").trim()&&!isPlausibleStoreName(pr.store))||(pr.items||[]).some(i=>NON_ITEM.test(plain(i.name)))||!(pr.items||[]).length))
+      purchase.receipt=null;
+  }
 })();
-let onlyMissing=false, expandedId=null, editingId=null, checkoutOpen=false, confirmDelete=null, scanTarget=null;
+let onlyMissing=false, onlySaved=false, expandedId=null, editingId=null, checkoutOpen=false, confirmDelete=null, scanTarget=null;
 let geoMsg="", geoBusy=false, pendingGeo=null, shareMsg="";
 let geoDenied=false, geoLive=false, geoWatchId=null, geoLastFetch=null;
 let identifyGeoDenied=false, identifyLive=false, identifyWatchId=null, identifyLastFetch=null;
-let summaryConfirmRemove=null;
+let summaryConfirmRemove=null, summaryConfirmFinalize=false, purchasesConfirmDelete=null;
 function distanceMeters(aLat,aLon,bLat,bLon){
   const rad=Math.PI/180, dLat=(bLat-aLat)*rad, dLon=(bLon-aLon)*rad;
   const h=Math.sin(dLat/2)**2+Math.cos(aLat*rad)*Math.cos(bLat*rad)*Math.sin(dLon/2)**2;
@@ -423,7 +433,7 @@ function render(){
     <div style="font-size:24px;font-weight:700;color:var(--accent)">${pct}%</div></div>
     <div class="bar"><div style="width:${pct}%"></div></div>
     <button class="btn primary" data-act="scanTop" type="button" style="width:100%;min-height:64px;font-size:20px;margin:12px 0">▦ Escanear produto</button>
-    <div style="background:var(--surface);border-radius:24px;padding:16px;margin-bottom:12px;border:1px solid var(--border)">
+    <div class="panel">
       <h2 style="margin:0">Planejamento da compra</h2>
       <p class="dim" style="font-size:14px;margin:4px 0">Defina quanto a família pode gastar; eu vou abatendo a cada item pego.</p>
       <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;text-align:center;margin-top:8px">
@@ -436,7 +446,7 @@ function render(){
       <label style="margin-top:8px"><span>Meta de compra da família (R$)</span>
         <input id="homeGoal" inputmode="decimal" placeholder="Ex.: 2.000,00" value="${decText(state.budgetGoal)}" aria-label="Meta de compra da família" style="font-size:18px;font-weight:600"></label>
     </div>
-    <div style="background:var(--surface);border-radius:24px;padding:16px;margin-bottom:12px;border:1px solid var(--border)">
+    <div class="panel">
       <h2 style="margin:0 0 8px">Onde estou comprando</h2>
       <label><span>Loja atual (origem da compra)</span>
         <input id="currentStoreInput" placeholder="Ex.: Assaí, mercantil do bairro…" aria-label="Loja atual, origem da compra"
@@ -453,19 +463,19 @@ function render(){
         ?`Produtos pegos agora ficam registrados em “${esc(state.currentStore.trim())}”, com preço no histórico para comparar entre lojas.`
         :"Informe onde você está comprando: os produtos pegos ganham origem e o preço entra no histórico por loja."}</p>
     </div>
-    <h2 style="margin:20px 0 8px">Ferramentas</h2>
-    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+    <h2 style="margin:24px 0 10px">Ferramentas</h2>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
       ${[["compare","🧮","Calculadora: pacote mais barato","Qual pacote compensa por unidade"],
          ["receipt","🧾","Confere: nota × minha lista","Quantidade e preço da nota batem?"],
          ["prices","🏪","Preços por loja","Onde cada produto está mais em conta"],
-         ["summary","🛒","Resumo da compra","Carrinho, meta e o que falta pegar"]]
-        .map(([act,icon,title,sub])=>`<button data-act="${act}" type="button"
-          style="background:var(--surface);border:1px solid var(--border);border-radius:24px;padding:16px;text-align:left">
+         ["summary","🛒","Resumo da compra","Carrinho, meta e finalizar a compra"],
+         ["purchases","🧾","Histórico de compras","Compras finalizadas e nota de cada uma"]]
+        .map(([act,icon,title,sub],idx,arr)=>`<button data-act="${act}" type="button" class="toolcard${idx===arr.length-1&&arr.length%2===1?" wide":""}">
           <span style="font-size:24px" aria-hidden="true">${icon}</span>
           <b style="display:block;margin-top:4px">${title}</b>
           <span class="dim" style="font-size:14px">${sub}</span></button>`).join("")}
     </div>
-    <div style="background:var(--surface);border-radius:24px;padding:16px;margin-top:12px;border:1px solid var(--border)">
+    <div class="panel" style="margin-top:14px">
       <h2 style="margin:0">Onde está mais em conta</h2>
       ${bestDeals().length?`<ul style="background:none;overflow:visible;display:grid;gap:8px;margin-top:8px">${bestDeals().map(d=>`
         <li style="background:var(--okbg);border-radius:16px;padding:12px;border:0">
@@ -477,7 +487,7 @@ function render(){
       :`<p class="dim" style="font-size:14px">Registre o mesmo produto em duas lojas (pegando ou pelo botão “Registrar preço”) que eu mostro aqui onde ele está mais barato — para decidir antes de sair de casa.</p>`}
       <button data-act="prices" type="button" style="font-weight:800;color:var(--accent);text-decoration:underline;background:none;border:0;padding:4px 0">Ver todos os preços por loja →</button>
     </div>
-    <div style="background:var(--surface);border-radius:24px;padding:16px;margin-top:12px;border:1px solid var(--border)">
+    <div class="panel" style="margin-top:14px">
       <h2 style="margin:0">Compartilhar preços (opcional)</h2>
       <p class="dim" style="font-size:14px">Só compartilha se você ligar e tocar no botão. Nada dos seus costumes de compra sai daqui sem a sua escolha.</p>
       <label style="display:flex;align-items:center;gap:12px;font-weight:700">
@@ -488,20 +498,21 @@ function render(){
       ${shareMsg?`<p style="font-size:14px;font-weight:600" aria-live="polite">${esc(shareMsg)}</p>`:""}
     </div>
     <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">
-      <button class="pill ${onlyMissing?"on":""}" data-act="onlyMissing" type="button">Só o que falta</button>
+      <button class="pill ${onlyMissing?"on":""}" data-act="onlyMissing" type="button" aria-pressed="${onlyMissing}">Só o que falta</button>
+      <button class="pill ${onlySaved?"on":""}" data-act="onlySaved" type="button" aria-pressed="${onlySaved}">🔖 Produtos salvos</button>
       <button class="pill" data-act="uncheckAll" type="button">Desmarcar todos (nova compra)</button>
     </div></section>`;
 
   for(const cat of state.categories){
     const pickedInCat=cat.items.filter(i=>i.checked).length;
-    const visible=(onlyMissing?cat.items.filter(i=>!i.checked):cat.items).slice().sort((a,b)=>a.checked-b.checked);
+    const visible=cat.items.filter(i=>(!onlyMissing||!i.checked)&&(!onlySaved||i.saved)).slice().sort((a,b)=>a.checked-b.checked);
     h+=`<section><h2>${esc(cat.name)}<span class="count">${pickedInCat}/${cat.items.length}</span><span class="spacer"></span>
       <button class="iconbtn" data-act="renameCat" data-cat="${cat.id}" type="button" aria-label="Renomear ${esc(cat.name)}">✎</button>
       ${confirmDelete===cat.id
         ? `<button class="dangerbg" data-act="deleteCat" data-cat="${cat.id}" type="button">Remover categoria?</button>`
         : `<button class="iconbtn" data-act="askDelete" data-id="${cat.id}" type="button" aria-label="Remover ${esc(cat.name)}">🗑</button>`}
       </h2><ul>`;
-    if(!visible.length) h+=`<li style="padding:16px" class="dim">${onlyMissing?"Tudo pego nesta categoria.":"Nenhum item aqui ainda."}</li>`;
+    if(!visible.length) h+=`<li style="padding:16px" class="dim">${onlySaved?"Nenhum produto salvo nesta categoria. Toque em “Salvar produto” dentro do produto.":onlyMissing?"Tudo pego nesta categoria.":"Nenhum item aqui ainda."}</li>`;
     for(const item of visible){
       const exp=expiryNote(item.expiry);
       const compactMeta=[item.store?"🏪 "+item.store:"",
@@ -513,7 +524,7 @@ function render(){
         ${item.imageUrl?`<img class="thumb" src="${esc(item.imageUrl)}" alt="" loading="lazy">`:""}
         <button class="grow" data-act="expand" data-cat="${cat.id}" data-id="${item.id}" type="button"
           aria-expanded="${expandedId===item.id}" aria-label="${expandedId===item.id?"Recolher":"Ver informações de"} ${esc(item.name)}">
-          <span class="name">${esc(item.name)}</span>
+          <span class="name">${item.saved?"🔖 ":""}${esc(item.name)}</span>
           <span class="meta">${esc(compactMeta||"Toque para ver informações")}</span>
         </button>
         <div class="sub"><b style="${item.checked?"":"color:var(--dim)"}">${hasPrice(item)?money(subtotal(item)):"—"}</b>
@@ -538,9 +549,14 @@ function render(){
     ?(subAlert?`<span style="font-weight:800;color:${subAlert.kind==="over"?"var(--danger)":"var(--warn)"}">${esc(subAlert.text)}</span>`
       :`Meta ${money(state.budgetGoal)} · <span style="color:var(--accent)">resta ${money(state.budgetGoal-t.pickedSum)}</span>`):"")
     +(caixaAlert?`<br><span role="alert" style="font-weight:800;color:${caixaAlert.kind==="over"?"var(--danger)":"var(--warn)"}">${esc(caixaAlert.text)}</span>`:"");
-  document.getElementById("checkoutBtn").classList.toggle("on",checkoutOpen);
+  const checkoutBtn=document.getElementById("checkoutBtn");
+  checkoutBtn.classList.toggle("on",checkoutOpen);
+  checkoutBtn.setAttribute("aria-expanded",checkoutOpen?"true":"false");
   const co=document.getElementById("checkout");
+  // Caixa e meta: fechado/minimizado por padrão; só abre ao tocar em
+  // Caixa e Minimizar fecha de verdade, sem painel sobre a tela.
   co.style.display=checkoutOpen?"block":"none";
+  if(!checkoutOpen) co.innerHTML="";
   if(checkoutOpen){
     const diff=state.checkoutValue!=null?state.checkoutValue-t.pickedSum:null;
     co.innerHTML=`<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px">
@@ -600,7 +616,7 @@ function infoHtml(cat,item){
   rows.push(["Corredor / localização",item.aisle||"—"],["Loja / origem",item.store||"—"],["Código de barras",item.barcode||"—"],
     ["Validade",exp?exp.text:"—"]);
   if(item.specs) rows.push(["Especificações",item.specs]);
-  rows.push(["Situação",item.checked?"No carrinho ✓":"Ainda falta pegar"]);
+  rows.push(["Situação",item.checked?"No carrinho ✓":"Ainda falta pegar"],["Produto salvo",item.saved?"Sim 🔖":"Não"]);
   return `<div class="editor">
     <div style="background:var(--surface);border-radius:16px;padding:4px 16px">
       ${rows.map(([l,v])=>`<div style="display:flex;justify-content:space-between;gap:16px;padding:8px 0;border-bottom:1px solid var(--border)">
@@ -618,6 +634,9 @@ function infoHtml(cat,item){
         ?`<p style="color:var(--warn);font-weight:600;margin:4px 0 0">Aqui está ${money(comparable.value-best.comparable)} ${esc(comparable.label)} mais caro que em ${esc(best.store)}.</p>`:""}
     </div>`:""}
     <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">
+      <button class="pill" type="button" data-act="saveProduct" data-cat="${cat.id}" data-id="${item.id}"
+        aria-pressed="${!!item.saved}" aria-label="${item.saved?"Remover "+esc(item.name)+" dos produtos salvos":"Salvar produto "+esc(item.name)}"
+        style="${item.saved?"background:var(--okbg);color:var(--ok);border:2px solid var(--ok)":"background:var(--accent);color:var(--on-accent)"}">${item.saved?"✓ Salvo":"💾 Salvar produto"}</button>
       <button class="pill" type="button" data-act="editToggle" data-id="${item.id}" aria-expanded="${editingId===item.id}" aria-label="${editingId===item.id?"Fechar edição de":"Editar"} ${esc(item.name)}">✎ ${editingId===item.id?"Fechar edição":"Editar"}</button>
       <button class="pill" type="button" data-act="detail" data-cat="${cat.id}" data-id="${item.id}" aria-label="Ver detalhe de ${esc(item.name)}">Foto e detalhe</button>
       <button class="pill" type="button" data-act="scanItem" data-cat="${cat.id}" data-id="${item.id}">▦ Escanear</button>
@@ -675,6 +694,9 @@ function editorHtml(cat,item){
     ${field("Especificações",text("specs",item.specs||"","Conteúdo, embalagem, categoria…"),true)}
     ${field("Código de barras",text("barcode",item.barcode,"Sem código"))}
   </div>
+  <button class="btn primary" type="button" data-act="saveEditor" data-cat="${cat.id}" data-id="${item.id}"
+    aria-label="Salvar produto ${esc(item.name)} e fechar edição" style="width:100%;min-height:56px;font-size:18px;margin-top:16px">💾 Salvar produto</button>
+  <p class="dim" style="font-size:14px;margin:4px 0 0">Salva as informações acima e marca o produto como salvo (🔖) na lista.</p>
   <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:16px">
     <label class="pill" style="position:relative;display:inline-flex;align-items:center;cursor:pointer">📷 ${item.imageUrl?"Trocar foto":"Tirar foto"}<input type="file" accept="image/*" capture="environment" data-photo="${item.id}" data-cat="${cat.id}" aria-label="Tirar foto de ${esc(item.name)}" style="position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer"></label>
     <button class="pill" type="button" data-act="scanItem" data-cat="${cat.id}" data-id="${item.id}">▦ Escanear este item</button>
@@ -692,6 +714,10 @@ function bind(){
     else if(act==="compare"){ openCompare(); return; }
     else if(act==="receipt"){ openReceipt(); return; }
     else if(act==="onlyMissing") onlyMissing=!onlyMissing;
+    else if(act==="onlySaved") onlySaved=!onlySaved;
+    else if(act==="purchases"){ openPurchases(); return; }
+    else if(act==="saveProduct"){ const i=findItem(cat,id); if(i) i.saved=!i.saved; }
+    else if(act==="saveEditor"){ const i=findItem(cat,id); if(i) i.saved=true; editingId=null; }
     else if(act==="uncheckAll"){ for(const c of state.categories) for(const i of c.items) i.checked=false; state.checkoutValue=null; }
     else if(act==="toggle"){ const i=findItem(cat,id); if(i) toggleItem(i); }
     else if(act==="expand") expandedId=expandedId===id?null:id;
@@ -1577,8 +1603,8 @@ function openDetail(catId,itemId){
         [item.measureType==="g"||item.measureType==="kg"?"Preço por grama":"Preço por ml","R$ "+decText(item.pricePerBase/1000,4)]);
   }
   if(item.specs) rows.push(["Especificações",item.specs]);
-  rows.push(["Código de barras",item.barcode||"—"],["Corredor / localização",item.aisle||"—"],["Validade",exp?exp.text:"—"],
-    ["Situação",item.checked?"No carrinho ✓":"Ainda falta pegar"]);
+  rows.push(["Código de barras",item.barcode||"—"],["Corredor / localização",item.aisle||"—"],["Loja / origem",item.store||"—"],["Validade",exp?exp.text:"—"],
+    ["Situação",item.checked?"No carrinho ✓":"Ainda falta pegar"],["Produto salvo",item.saved?"Sim 🔖":"Não"]);
   const modal=document.getElementById("detail");
   document.getElementById("detailInner").innerHTML=`
     <div style="display:flex;justify-content:space-between;align-items:center">
@@ -1593,6 +1619,9 @@ function openDetail(catId,itemId){
       <div style="display:flex;justify-content:space-between;padding:12px 0"><b>Subtotal do item</b><b style="font-size:20px">${hasPrice(item)?money(subtotal(item)):"Sem preço"}</b></div>
     </div>
     <button class="btn ${item.checked?"":"primary"}" id="detailToggle" type="button" style="width:100%;margin-top:16px">${item.checked?"Desmarcar (tirar do carrinho)":"Marcar como pego"}</button>
+    <button class="btn" id="detailSave" type="button" aria-pressed="${!!item.saved}"
+      aria-label="${item.saved?"Remover "+esc(item.name)+" dos produtos salvos":"Salvar produto "+esc(item.name)}"
+      style="width:100%;margin-top:8px;min-height:56px;font-size:18px;${item.saved?"background:var(--okbg);color:var(--ok);border:2px solid var(--ok)":"background:var(--alt)"}">${item.saved?"✓ Produto salvo — toque para remover dos salvos":"💾 Salvar produto"}</button>
     <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
       <label class="pill" style="position:relative;display:inline-flex;align-items:center;cursor:pointer">📷 ${item.imageUrl?"Trocar foto":"Tirar foto"}
         <input type="file" accept="image/*" capture="environment" id="detailPhoto" aria-label="Tirar foto de ${esc(item.name)}" style="position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer"></label>
@@ -1605,6 +1634,7 @@ function openDetail(catId,itemId){
     const v=document.getElementById("detailVideo"); if(v&&url) v.src=url; });
   document.getElementById("detailClose").onclick=()=>{ modal.style.display="none"; detailRef=null; };
   document.getElementById("detailToggle").onclick=()=>{ toggleItem(item); save(); render(); openDetail(catId,itemId); };
+  document.getElementById("detailSave").onclick=()=>{ item.saved=!item.saved; save(); render(); openDetail(catId,itemId); };
   document.getElementById("detailScan").onclick=()=>{ modal.style.display="none"; detailRef=null; scanTarget={catId,itemId}; openScanner(); };
   document.getElementById("detailEdit").onclick=()=>{ modal.style.display="none"; detailRef=null; expandedId=itemId; editingId=itemId; render();
     document.querySelector(`[data-act="expand"][data-id="${itemId}"]`)?.scrollIntoView({block:"center"}); };
@@ -1757,6 +1787,113 @@ function openIdentify(){
   };
 }
 
+
+// Historico por compra: finalizar guarda os itens selecionados daquela
+// ida ao mercantil; a nota (QR/foto) fica relacionada a essa compra.
+function purchaseLabel(purchase){
+  const when=new Date(purchase.finishedAt).toLocaleString("pt-BR",{day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"});
+  return when+(purchase.store?" · "+purchase.store:"")+" · "+purchase.items.length+" "+(purchase.items.length===1?"item":"itens")+" · "+money(purchase.total);
+}
+function finalizePurchase(){
+  const picked=[];
+  for(const c of state.categories) for(const i of c.items) if(i.checked) picked.push({c,i});
+  if(!picked.length) return;
+  const counts=new Map();
+  for(const {i} of picked){ const st=(i.store||"").trim(); if(st) counts.set(st,(counts.get(st)||0)+1); }
+  const store=state.currentStore.trim()||[...counts.entries()].sort((a,b)=>b[1]-a[1])[0]?.[0]||"";
+  const purchase={
+    id:uid(), finishedAt:Date.now(), store,
+    total:picked.reduce((sum,{i})=>sum+subtotal(i),0),
+    checkoutValue:state.checkoutValue, budgetGoal:state.budgetGoal,
+    items:picked.map(({c,i})=>({...JSON.parse(JSON.stringify(i)),category:c.name,checked:true,store:(i.store||"").trim()||store})),
+    receipt:null,
+  };
+  state.purchases=[purchase,...(state.purchases||[])].slice(0,200);
+  state.receiptTargetPurchaseId=purchase.id;
+  for(const {i} of picked){ i.checked=false; if(store&&!(i.store||"").trim()) i.store=store; }
+  state.checkoutValue=null;
+  summaryConfirmFinalize=false; checkoutOpen=false;
+  save(); render();
+  document.getElementById("summary").style.display="none";
+  openPurchases();
+}
+function selectReceiptPurchase(purchaseId){
+  state.receiptTargetPurchaseId=purchaseId||"";
+  const receipt=state.receiptCheck;
+  if(receipt){
+    for(const purchase of state.purchases||[])
+      if(purchase.receipt&&purchase.receipt.checkedAt===receipt.checkedAt&&purchase.id!==purchaseId)
+        purchase.receipt=null;
+    receipt.purchaseId=purchaseId||"";
+    const target=(state.purchases||[]).find(x=>x.id===purchaseId);
+    if(target) target.receipt=JSON.parse(JSON.stringify(receipt));
+  }
+  save();
+}
+function openPurchases(){
+  const purchases=state.purchases||[];
+  document.getElementById("purchasesInner").innerHTML=`
+    <div style="display:flex;justify-content:space-between;align-items:center">
+      <h2 style="margin:8px 0">Histórico de compras</h2>
+      <button class="iconbtn" id="purchasesClose" type="button" aria-label="Fechar histórico de compras" style="background:var(--alt)">✕</button></div>
+    <p class="dim">Cada compra finalizada fica guardada com loja, momento e produtos. Escaneie o QR ou fotografe a nota daquela compra para conferir se bate com o que você comprou e pagou.</p>
+    ${!purchases.length?`<div class="panel" style="text-align:center;padding:24px">
+        <div style="font-size:40px" aria-hidden="true">🧾</div>
+        <b style="font-size:18px">Nenhuma compra finalizada ainda</b>
+        <p class="dim">Selecione os produtos no carrinho, abra o Resumo e toque em “Finalizar compra com os itens selecionados”. Ex.: foi no mercantil e comprou um refrigerante — a compra entra aqui e a nota fica relacionada a ela.</p>
+      </div>`
+    :purchases.map(purchase=>{
+      const report=purchase.receipt?compareReceipt(purchase.receipt,purchase):null;
+      return `<section class="panel" aria-label="Compra ${esc(purchaseLabel(purchase))}">
+        <div style="display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px;align-items:start">
+          <div><b style="font-size:18px">🏪 ${esc(purchase.store||"Loja não informada")}</b>
+          <span class="meta">${new Date(purchase.finishedAt).toLocaleString("pt-BR")} · ${purchase.items.length} ${purchase.items.length===1?"item":"itens"}</span></div>
+          <b style="font-size:24px">${money(purchase.total)}</b>
+        </div>
+        ${(purchase.checkoutValue!=null||purchase.budgetGoal!=null)?`<p class="dim" style="font-size:14px;font-weight:600;margin:4px 0">${purchase.checkoutValue!=null?"Caixa: "+money(purchase.checkoutValue):""}${purchase.checkoutValue!=null&&purchase.budgetGoal!=null?" · ":""}${purchase.budgetGoal!=null?"Meta: "+money(purchase.budgetGoal):""}</p>`:""}
+        <ul style="box-shadow:none;border:0;border-radius:0">
+          ${purchase.items.map(item=>`<li><div class="row" style="padding:8px 0">
+            <div class="grow"><span class="name" style="white-space:normal">${item.saved?"🔖 ":""}${esc(item.name)}${item.brand?" · "+esc(item.brand):""}</span>
+            <span class="meta">${item.category?esc(item.category)+" · ":""}${item.pricing==="weight"?(item.weightKg!=null&&item.pricePerKg!=null?decText(item.weightKg,3)+" kg × "+money(item.pricePerKg)+"/kg":"por peso"):(item.unitPrice!=null?item.qty+" "+pkgPlural(effPkgType(item))+" × "+money(item.unitPrice):"")}${item.expiry?" · validade "+item.expiry.split("-").reverse().join("/"):""}</span></div>
+            <div class="sub"><b>${hasPrice(item)?money(subtotal(item)):"—"}</b></div>
+          </div></li>`).join("")}
+        </ul>
+        ${purchase.receipt&&report
+          ?`<p role="status" style="border-radius:16px;padding:12px 16px;text-align:center;font-weight:800;${report.divergences.length===0?"background:var(--okbg);color:var(--ok);border:2px solid var(--ok)":"background:var(--accent);color:var(--on-accent)"}">${report.divergences.length===0?"✓ Nota vinculada e BATEU — "+money(report.receiptTotal):"⚠ Nota vinculada e NÃO BATEU — "+report.divergences.length+" "+(report.divergences.length===1?"divergência":"divergências")+" · nota "+money(report.receiptTotal)}${purchase.receipt.store?" · "+esc(purchase.receipt.store):""}${purchase.receipt.contingency?" · contingência":""}</p>`
+          :`<p style="background:var(--warnbg);color:var(--warn);border-radius:16px;padding:12px 16px;text-align:center;font-weight:700">Aguardando nota fiscal desta compra</p>`}
+        <div style="display:grid;gap:8px;margin-top:12px">
+          <button class="btn primary" type="button" data-confere-purchase="${purchase.id}"
+            aria-label="Conferir nota fiscal da compra ${esc(purchaseLabel(purchase))}"
+            style="min-height:56px;font-size:18px">🧾 ${purchase.receipt?"Ver / refazer confere da nota desta compra":"Escanear ou fotografar a nota desta compra"}</button>
+          ${purchasesConfirmDelete===purchase.id
+            ?`<button class="btn" type="button" data-delete-purchase-confirm="${purchase.id}"
+                aria-label="Confirmar excluir compra ${esc(purchaseLabel(purchase))} do histórico"
+                style="background:var(--danger);color:#fff">Confirmar: excluir esta compra do histórico?</button>`
+            :`<button class="btn danger" type="button" data-delete-purchase="${purchase.id}"
+                aria-label="Excluir compra ${esc(purchaseLabel(purchase))} do histórico"
+                style="background:none">🗑 Excluir do histórico</button>`}
+        </div>
+      </section>`;
+    }).join("")}`;
+  document.getElementById("purchases").style.display="block";
+  document.getElementById("purchasesClose").onclick=()=>document.getElementById("purchases").style.display="none";
+  document.querySelectorAll("[data-confere-purchase]").forEach(el=>el.onclick=()=>{
+    selectReceiptPurchase(el.dataset.conferePurchase);
+    document.getElementById("purchases").style.display="none";
+    checkoutOpen=false; render(); openReceipt();
+  });
+  document.querySelectorAll("[data-delete-purchase]").forEach(el=>el.onclick=()=>{
+    purchasesConfirmDelete=el.dataset.deletePurchase; openPurchases();
+  });
+  document.querySelectorAll("[data-delete-purchase-confirm]").forEach(el=>el.onclick=()=>{
+    const id=el.dataset.deletePurchaseConfirm;
+    state.purchases=(state.purchases||[]).filter(x=>x.id!==id);
+    if(state.receiptTargetPurchaseId===id) state.receiptTargetPurchaseId="";
+    if(state.receiptCheck&&state.receiptCheck.purchaseId===id) state.receiptCheck.purchaseId="";
+    purchasesConfirmDelete=null; save(); render(); openPurchases();
+  });
+}
+
 function openSummary(){
   const picked=[],missing=[];
   for(const c of state.categories) for(const i of c.items) (i.checked?picked:missing).push({c,i});
@@ -1823,6 +1960,16 @@ function openSummary(){
         </div>`:""; })()}
       ${diff!=null?`<p style="text-align:right;font-weight:600">Caixa ${money(state.checkoutValue)} · ${total<0.005?"nenhum item pego ainda para comparar com o subtotal ("+money(total)+")":Math.abs(diff)<0.005?"bateu certinho com o subtotal pego ✓":diff>0?money(diff)+" a mais que o subtotal pego":money(-diff)+" a menos que o subtotal pego"}</p>`:""}
     </div>
+    ${picked.length?`<div style="background:var(--surface);border:2px solid var(--accent);border-radius:24px;padding:18px;margin-top:16px;box-shadow:var(--shadow)">
+      <b style="font-size:18px">Fechou a compra?</b>
+      <p class="dim" style="font-size:14px">Finalizar guarda os ${picked.length} ${picked.length===1?"item selecionado":"itens selecionados"} (${money(total)})${state.currentStore.trim()?" em <b>"+esc(state.currentStore.trim())+"</b>":""} no histórico por compra, com loja e momento. Os itens saem do carrinho (continuam na lista) e a nota fiscal escaneada ou fotografada fica relacionada a esta compra para conferir se bate.</p>
+      ${summaryConfirmFinalize
+        ?`<div style="display:grid;gap:8px">
+            <button class="btn primary" id="summaryFinalizeConfirm" type="button" aria-label="Confirmar finalizar compra com os itens selecionados" style="min-height:56px;font-size:18px">✓ Confirmar: finalizar compra (${money(total)})</button>
+            <button class="btn" id="summaryFinalizeCancel" type="button" style="background:var(--alt)">Ainda não, continuar comprando</button>
+          </div>`
+        :`<button class="btn primary" id="summaryFinalize" type="button" aria-label="Finalizar compra com os itens selecionados" style="width:100%;min-height:56px;font-size:18px">✅ Finalizar compra com os itens selecionados</button>`}
+    </div>`:""}
     ${missing.length?`<div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;margin-top:16px">
         <h2 style="margin:8px 0">Ainda falta pegar (${missing.length})</h2>
         ${goal!=null?`<span class="badge ${remaining<-0.005?"expired":Math.abs(remaining)<=0.005?"warn":"ok"}" style="font-size:14px;padding:6px 12px;white-space:nowrap">${remaining<-0.005?"Saldo estourado: passou "+money(-remaining):Math.abs(remaining)<=0.005?"Cota alcançada: saldo R$ 0,00":"Saldo: "+money(remaining)}</span>`
@@ -1850,6 +1997,12 @@ function openSummary(){
     c.items=c.items.filter(i=>i.id!==el.dataset.id);
     summaryConfirmRemove=null; save(); render(); openSummary();
   });
+  const finalizeBtn=document.getElementById("summaryFinalize");
+  if(finalizeBtn) finalizeBtn.onclick=()=>{ summaryConfirmFinalize=true; openSummary(); };
+  const finalizeCancel=document.getElementById("summaryFinalizeCancel");
+  if(finalizeCancel) finalizeCancel.onclick=()=>{ summaryConfirmFinalize=false; openSummary(); };
+  const finalizeConfirm=document.getElementById("summaryFinalizeConfirm");
+  if(finalizeConfirm) finalizeConfirm.onclick=()=>finalizePurchase();
   document.querySelectorAll("[data-scan-missing]").forEach(el=>el.onclick=()=>{
     document.getElementById("summary").style.display="none";
     scanTarget={catId:el.dataset.cat,itemId:el.dataset.id};
@@ -2103,9 +2256,12 @@ function nameScore(a,b){
   if(!matched) return 0;
   return 0.6*(matched/Math.min(ta.size,tb.size))+0.4*(matched/new Set([...ta,...tb]).size);
 }
-function compareReceipt(receipt){
+function compareReceipt(receipt,purchase){
+  // Nota vinculada a compra finalizada compara SO com os produtos
+  // daquela compra (loja/momento), nao com a lista inteira atual.
   const picked=[], all=[];
-  for(const c of state.categories) for(const i of c.items){ all.push(i); if(i.checked) picked.push(i); }
+  if(purchase){ for(const i of purchase.items){ all.push(i); picked.push(i); } }
+  else for(const c of state.categories) for(const i of c.items){ all.push(i); if(i.checked) picked.push(i); }
   const pairs=[];
   receipt.items.forEach((r,ri)=>all.forEach((item,pi)=>{
     const score=((r.code&&item.barcode&&r.code===item.barcode)?2:nameScore(r.name,(item.brand||"")+" "+item.name))+(item.checked?0.05:0);
@@ -2184,11 +2340,20 @@ function saveReceipt(parsed,source,accessKey){
     receiptError="O texto/foto trouxe a nota da chave "+formatAccessKey(foundKey)+", diferente da chave "+formatAccessKey(accessKey)+" que você informou. Não misturei as notas: confira e envie só a nota certa.";
     receiptFallback={accessKey,officialUrl:SEFAZ_CE_URL}; openReceipt(); return;
   }
-  state.receiptCheck={checkedAt:Date.now(),source,accessKey:accessKey||foundKey||"",contingency:!!parsed.contingency||accessKeyContingency(accessKey||foundKey||""),store:parsed.store||"",total:parsed.total,items:parsed.items};
+  const purchaseId=state.receiptTargetPurchaseId||"";
+  state.receiptCheck={checkedAt:Date.now(),source,accessKey:accessKey||foundKey||"",contingency:!!parsed.contingency||accessKeyContingency(accessKey||foundKey||""),purchaseId,store:parsed.store||"",total:parsed.total,items:parsed.items};
   state.discardedReceiptNotice=false;
+  const linkedPurchase=purchaseId?(state.purchases||[]).find(x=>x.id===purchaseId):null;
+  if(linkedPurchase){
+    linkedPurchase.receipt=JSON.parse(JSON.stringify(state.receiptCheck));
+    if(!linkedPurchase.store.trim()&&(parsed.store||"").trim()&&isPlausibleStoreName(parsed.store))
+      linkedPurchase.store=parsed.store.trim();
+    if((parsed.store||"").trim()&&isPlausibleStoreName(parsed.store))
+      for(const i of linkedPurchase.items) if(!(i.store||"").trim()) i.store=parsed.store.trim();
+  }
   if((parsed.store||"").trim()&&isPlausibleStoreName(parsed.store)){
     const storeName=parsed.store.trim();
-    for(const c of state.categories) for(const i of c.items)
+    if(!linkedPurchase) for(const c of state.categories) for(const i of c.items)
       if(i.checked&&!(i.store||"").trim()){ i.store=storeName; recordPrice(i,storeName); }
     state.currentStore=storeName;
     if(isPlausibleStoreName(storeName)&&!state.stores.some(x=>normalizeKeyText(x)===normalizeKeyText(storeName))) state.stores=[...state.stores,storeName].slice(-50);
@@ -2265,7 +2430,10 @@ async function handleReceiptPhoto(file){
 }
 function openReceipt(){
   const receipt=state.receiptCheck||null;
-  const report=receipt?compareReceipt(receipt):null;
+  const purchases=state.purchases||[];
+  const selectedPurchaseId=(receipt&&receipt.purchaseId)||state.receiptTargetPurchaseId||"";
+  const selectedPurchase=purchases.find(x=>x.id===selectedPurchaseId)||null;
+  const report=receipt?compareReceipt(receipt,selectedPurchase):null;
   const kindLabel={preco:"PREÇO",quantidade:"QUANTIDADE","pego-sem-nota":"SEM NOTA","nota-sem-pegar":"FORA DA LISTA"};
   document.getElementById("receiptInner").innerHTML=`
     <div style="display:flex;justify-content:space-between;align-items:center">
@@ -2275,6 +2443,18 @@ function openReceipt(){
       <b>Aqui é o Confere: a nota da compra × sua lista.</b>
       <p class="dim" style="margin:4px 0">Comparo os itens da nota entregue no caixa com o que você planejou e pegou, e destaco em verde forte o que não bate — quantidade (ex.: lista com 2 pacotes de arroz, caixa passou 3) e preço.</p>
       <button type="button" id="receiptToCompare" style="font-weight:800;color:var(--accent);text-decoration:underline;background:none;border:0;padding:4px 0">Só quer saber qual pacote compensa por unidade? Abra a calculadora →</button>
+    </div>
+    <div class="panel">
+      <label><span style="font-weight:800;color:var(--text);font-size:16px">Nota relacionada a qual compra?</span>
+        <select id="receiptPurchase" aria-label="Compra relacionada a esta nota fiscal" style="width:100%">
+          <option value="" ${selectedPurchaseId?"":"selected"}>Compra atual — itens ainda no carrinho (não finalizada)</option>
+          ${purchases.map(purchase=>`<option value="${purchase.id}" ${selectedPurchaseId===purchase.id?"selected":""}>Compra finalizada · ${esc(purchaseLabel(purchase))}${purchase.receipt?" · nota já vinculada":" · aguardando nota"}</option>`).join("")}
+        </select></label>
+      <p class="dim" style="font-size:14px;margin:8px 0 0" aria-live="polite">${selectedPurchase
+        ?"Ao escanear o QR ou fotografar a nota, ela fica vinculada a esta compra ("+esc(purchaseLabel(selectedPurchase))+") e comparo só com os produtos comprados nela, naquela loja e naquele momento."
+        :purchases.length
+          ?"Finalizou a compra no Resumo? Escolha a compra acima para a nota ficar relacionada a ela. Sem escolher, comparo com o carrinho atual."
+          :"Dica: no Resumo, toque em “Finalizar compra” com os itens selecionados para criar o histórico da compra; depois a nota escaneada/fotografada fica relacionada a ela."}</p>
     </div>
     <ol style="margin:0 0 12px;padding:0;list-style:none;display:grid;gap:8px" aria-label="Passo a passo do confere">
       ${["Escaneie o QR Code da nota ou digite a chave fiscal de 44 dígitos.",
@@ -2328,18 +2508,21 @@ function openReceipt(){
       :`<p role="alert" style="background:var(--accent);color:var(--on-accent);border-radius:16px;padding:16px;text-align:center;font-size:20px;font-weight:800">⚠ NÃO BATEU — ${report.divergences.length} ${report.divergences.length===1?"item divergente destacado":"itens divergentes destacados"} abaixo</p>`}
     ${(receipt.contingency||accessKeyContingency(receipt.accessKey||""))?`<p role="alert" style="background:var(--warnbg);color:var(--warn);border-radius:16px;padding:12px 16px;font-weight:700">⚠ ${CONTINGENCY_EXPLAIN}</p>`:""}
     ${(()=>{
-      const pickedStores=[...new Set(state.categories.flatMap(c=>c.items).filter(i=>i.checked&&(i.store||"").trim()).map(i=>i.store.trim()))];
+      const pickedStores=[...new Set((selectedPurchase
+        ?[selectedPurchase.store,...selectedPurchase.items.map(i=>i.store||"")]
+        :state.categories.flatMap(c=>c.items).filter(i=>i.checked).map(i=>i.store||""))
+        .map(x=>(x||"").trim()).filter(Boolean))];
       const expected=pickedStores.length?pickedStores:(state.currentStore.trim()?[state.currentStore.trim()]:[]);
       if(!(receipt.store||"").trim()) return `<p style="background:var(--warnbg);color:var(--warn);border-radius:16px;padding:12px 16px;font-weight:700">Nota sem loja identificada — não deu para confirmar se é a mesma loja onde você pegou os produtos${expected.length?" ("+esc(expected.join(", "))+")":""}.</p>`;
       const match=expected.find(st=>sameStore(st,receipt.store));
-      if(match) return `<p style="background:var(--okbg);color:var(--ok);border-radius:16px;padding:12px 16px;font-weight:800">✓ Loja da nota confere: ${esc(receipt.store)} — mesma loja dos produtos pegos (${esc(match)}).</p>`;
+      if(match) return `<p style="background:var(--okbg);color:var(--ok);border-radius:16px;padding:12px 16px;font-weight:800">✓ Loja da nota confere: ${esc(receipt.store)} — mesma loja ${selectedPurchase?"da compra finalizada":"dos produtos pegos"} (${esc(match)}).</p>`;
       if(!expected.length) return `<p style="background:var(--alt);border-radius:16px;padding:12px 16px;font-weight:700">Loja da nota: ${esc(receipt.store)}. Os produtos pegos não têm loja registrada para comparar.</p>`;
       return `<p role="alert" style="background:var(--dangerbg);color:var(--danger);border:4px solid var(--danger);border-radius:16px;padding:12px 16px;font-size:18px;font-weight:800">⚠ Loja diferente: a nota é de “${esc(receipt.store)}”, mas os produtos foram pegos em “${esc(expected.join(", "))}”. Confira se você escaneou a nota certa.</p>`;
     })()}
     <div style="background:var(--surface);border-radius:16px;padding:16px">
       <p style="display:flex;justify-content:space-between;margin:4px 0"><span class="dim">Total da nota</span><b>${money(report.receiptTotal)}</b></p>
-      <p style="display:flex;justify-content:space-between;margin:4px 0"><span class="dim">Carrinho pego (${report.pickedCount} itens)</span><b>${money(report.cartTotal)}</b></p>
-      <p style="display:flex;justify-content:space-between;margin:4px 0"><span class="dim">Diferença (nota − carrinho)</span>
+      <p style="display:flex;justify-content:space-between;margin:4px 0"><span class="dim">${selectedPurchase?"Compra finalizada":"Carrinho pego"} (${report.pickedCount} itens)</span><b>${money(report.cartTotal)}</b></p>
+      <p style="display:flex;justify-content:space-between;margin:4px 0"><span class="dim">Diferença (nota − ${selectedPurchase?"compra":"carrinho"})</span>
         <b style="color:${Math.abs(report.receiptTotal-report.cartTotal)<0.01?"var(--ok)":"var(--danger)"}">${money(report.receiptTotal-report.cartTotal)}</b></p>
       <p class="dim" style="font-size:14px">${report.okCount} ${report.okCount===1?"item conferiu":"itens conferiram"} sem divergência · ${receipt.items.length} ${receipt.items.length===1?"item":"itens"} na nota · ${receipt.accessKey?"chave "+esc(formatAccessKey(receipt.accessKey))+" · ":""}conferido em ${new Date(receipt.checkedAt).toLocaleString("pt-BR")}</p>
     </div>
@@ -2367,7 +2550,15 @@ function openReceipt(){
     `:""}`;
   document.getElementById("receipt").style.display="block";
   document.getElementById("receiptClose").onclick=()=>document.getElementById("receipt").style.display="none";
-  const clearReceipt=()=>{ state.receiptCheck=null; state.discardedReceiptNotice=false; save(); openReceipt(); };
+  const purchaseSelect=document.getElementById("receiptPurchase");
+  if(purchaseSelect) purchaseSelect.onchange=()=>{ selectReceiptPurchase(purchaseSelect.value); openReceipt(); };
+  const clearReceipt=()=>{
+    const checkedAt=state.receiptCheck&&state.receiptCheck.checkedAt;
+    state.receiptCheck=null; state.discardedReceiptNotice=false;
+    if(checkedAt) for(const purchase of state.purchases||[])
+      if(purchase.receipt&&purchase.receipt.checkedAt===checkedAt) purchase.receipt=null;
+    save(); openReceipt();
+  };
   const clearBtn=document.getElementById("receiptClear");
   if(clearBtn) clearBtn.onclick=clearReceipt;
   const clearNotice=document.getElementById("receiptClearNotice");
