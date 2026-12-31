@@ -790,6 +790,9 @@ function showConfirm(code,lookup,loading){
       ${target?"":`<button class="btn ${existing?"":"primary"}" type="submit" name="mode" value="new" style="height:56px">Adicionar e marcar pego</button>`}
     </div></form>`;
   document.getElementById("confirmClose").onclick=()=>{ modal.style.display="none"; scanTarget=null; };
+  { const nameEl=document.querySelector('#confirmForm [name="name"]');
+    const sel=document.querySelector('#confirmForm [name="category"]');
+    if(nameEl&&sel){ const cid=suggestCategoryId(nameEl.value); if(cid) sel.value=cid; } }
   // Microfone ao lado de cada campo: fala e preenche só aquele campo.
   document.querySelectorAll("#confirmForm input").forEach(input=>{
     const btn=document.createElement("button");
@@ -812,6 +815,12 @@ function showConfirm(code,lookup,loading){
             const my=text.match(/(0?[1-9]|1[0-2])\/(\d{2})\b/);
             if(full) input.value=(full[3].length===2?"20"+full[3]:full[3])+"-"+full[2].padStart(2,"0")+"-"+full[1].padStart(2,"0");
             else if(my) input.value="20"+my[2]+"-"+my[1].padStart(2,"0")+"-01";
+            else { const parts=text.toLowerCase().split(/\s+de\s+/);
+              const words={um:1,uma:1,dois:2,duas:2,"três":3,tres:3,quatro:4,cinco:5,seis:6,sete:7,oito:8,nove:9,dez:10,onze:11,doze:12,vinte:20,trinta:30};
+              const num=str=>{let t=0,f=false;for(const w of str.split(/\s+/)){const v=words[w.replace(/[^a-zà-ú]/gi,"")];if(v!==undefined){t+=v;f=true;}}return f?t:null;};
+              if(parts.length>=2){ const month=num(parts[0]); const year=num(parts.slice(1).join(" de "));
+                if(month>=1&&month<=12&&year>=20&&year<=60)
+                  input.value=(2000+year)+"-"+String(month).padStart(2,"0")+"-01"; } }
           } else if(["price","weightKg","tareKg","pricePerKg","qty"].includes(input.name)){
             const parsed=parseSpokenText(text);
             const num=text.replace(/\./g,"").match(/(\d+)(?:,(\d+))?/);
