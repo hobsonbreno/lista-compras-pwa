@@ -460,6 +460,7 @@ function parseSpokenText(raw){
   const aisleMatch=text.match(/corredor\s*([0-9]+[a-z]?)/);
   if(aisleMatch) aisle="Corredor "+aisleMatch[1];
   let name=raw.split(/,|\bpreço\b|\bpreco\b|\bvalidade\b|\bcorredor\b/i)[0].trim();
+  name=name.replace(/\bsephora\b/gi,"Cepêra").replace(/\bcepera\b/gi,"Cepêra");
   name=name.replace(/\b\d{1,4}[.,]\d{2}\b.*$/,"").replace(/\s+\d+$/,"").trim();
   if(/^(reais?|centavos?)$/i.test(name)) name="";
   return {name:name.slice(0,80),price,expiry,aisle};
@@ -632,9 +633,9 @@ function showConfirm(code,lookup,loading){
     <div class="card">
       <div style="position:relative;width:112px;height:112px;flex-shrink:0;border-radius:12px;background:var(--alt);overflow:hidden">
         ${(photoInitial&&photoInitial.imageUrl)||(lookup&&lookup.imageUrl)?`<img src="${esc((photoInitial&&photoInitial.imageUrl)||lookup.imageUrl)}" alt="${esc((lookup&&lookup.name)||"Foto do produto")}" style="width:100%;height:100%;object-fit:contain">`
-          :`<div style="width:100%;height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;font-size:34px">📷<span style="font-size:12px;font-weight:700">Toque p/ foto</span></div>`}
-        <span style="position:absolute;left:0;right:0;bottom:0;background:rgba(0,0,0,.55);color:#fff;text-align:center;font-size:11px;font-weight:700;padding:2px 0">📷 foto preenche</span>
-        <input type="file" accept="image/*" capture="environment" id="confirmImageTap" aria-label="Tocar na imagem para tirar foto do produto e preencher automaticamente" style="position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer">
+          :`<div style="width:100%;height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;font-size:34px">📷<span style="font-size:12px;font-weight:700">Toque: foto ou vídeo</span></div>`}
+        <span style="position:absolute;left:0;right:0;bottom:0;background:rgba(0,0,0,.55);color:#fff;text-align:center;font-size:11px;font-weight:700;padding:2px 0">📷🎥 preenche</span>
+        <input type="file" accept="image/*,video/*" capture="environment" id="confirmImageTap" aria-label="Tocar na imagem para tirar foto ou gravar vídeo girando o produto e preencher automaticamente" style="position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer">
       </div>
       <div><div class="dim" style="font-size:14px">Código de barras</div>
         <div style="font-size:18px;font-weight:700">${esc(code)}</div>
@@ -695,8 +696,8 @@ function showConfirm(code,lookup,loading){
     }catch{ showFillNote("Foto associada, mas a leitura falhou. Complete abaixo ou fale os dados."); }
   };
   document.getElementById("confirmPhotoFill").onchange=photoFillHandler;
-  document.getElementById("confirmImageTap").onchange=photoFillHandler;
-  document.getElementById("confirmVideoFill").onchange=async e=>{
+
+  const videoFillHandler=async e=>{
     const file=e.target.files&&e.target.files[0]; e.target.value=""; if(!file) return;
     showFillNote("Lendo o vídeo de todos os lados e preenchendo… pode levar alguns segundos.");
     try{
@@ -730,25 +731,46 @@ function showConfirm(code,lookup,loading){
         :"Não li os dados no vídeo. Gire mais devagar, com luz, ou complete abaixo/falando.");
     }catch{ showFillNote("Não consegui ler esse vídeo. Tente de novo ou use a foto."); }
   };
+  document.getElementById("confirmVideoFill").onchange=videoFillHandler;
+  document.getElementById("confirmImageTap").onchange=e=>{
+    const file=e.target.files&&e.target.files[0];
+    if(file&&file.type.startsWith("video/")) videoFillHandler(e);
+    else photoFillHandler(e);
+  };
   document.getElementById("confirmVoiceFill").onclick=()=>{
     const Rec=window.SpeechRecognition||window.webkitSpeechRecognition;
-    if(!Rec){ showFillNote("Este navegador não libera o microfone para falar. Use a foto ou digite."); return; }
+    if(!Rec){ showFillNote("Este navegador não libera o microfone para falar. Use foto/vídeo ou digite."); return; }
     try{
-      const rec=new Rec(); rec.lang="pt-BR"; rec.interimResults=false;
-      showFillNote("Ouvindo… fale nome, preço e validade. Ex.: “pão de hambúrguer, cinco reais e oitenta e nove”.");
-      rec.onresult=ev=>{
-        const text=(ev.results[0]&&ev.results[0][0]&&ev.results[0][0].transcript)||"";
-        if(!text){ showFillNote("Não ouvi nada. Tente falar de novo."); return; }
+      const rec=new Rec(); rec.lang="pt-BR"; rec.interimResults=true; rec.continuous=true; rec.maxAlternatives=3;
+      let finalText="",settled=false;
+      const finish=()=>{
+        if(settled) return; settled=true;
+        const text=finalText.trim();
+        if(!text){ showFillNote("Não ouvi nada. Toque em falar de novo, perto do microfone, ou use foto/vídeo."); return; }
         const parsed=parseSpokenText(text);
-        setField("name",parsed.name);
-        if(parsed.price!=null) setField("price",decText(parsed.price,2));
+        const nameEl=document.querySelector('#confirmForm [name="name"]');
+        if(!(nameEl&&nameEl.value.trim())) setField("name",parsed.name);
+        if(parsed.price!==null) setField("price",decText(parsed.price,2));
         if(parsed.expiry) setField("expiry",parsed.expiry);
         setField("aisle",parsed.aisle);
         showFillNote(`Você falou: “${text}”. Confira e corrija se precisar.`);
       };
-      rec.onerror=()=>showFillNote("Microfone bloqueado ou sem áudio. Use a foto ou digite.");
+      rec.onresult=ev=>{
+        let interim="";
+        for(let i=ev.resultIndex;i<ev.results.length;i++){
+          const r=ev.results[i];
+          if(r.isFinal) finalText+=" "+r[0].transcript; else interim+=r[0].transcript;
+        }
+        const heard=(finalText+" "+interim).trim();
+        if(heard) showFillNote(`Ouvindo: “${heard}”`);
+      };
+      rec.onerror=ev=>{ if(ev.error==="no-speech"||ev.error==="aborted") return;
+        settled=true; showFillNote("Microfone bloqueado ou sem áudio. Use foto/vídeo ou digite."); };
+      rec.onend=finish;
+      showFillNote("Ouvindo… fale nome, preço e validade. Ex.: “barbecue Cepêra, nove reais e noventa”.");
       rec.start();
-    }catch{ showFillNote("Microfone bloqueado. Use a foto ou digite."); }
+      setTimeout(()=>{ try{ rec.stop(); }catch{ finish(); } },12000);
+    }catch{ showFillNote("Microfone bloqueado. Use foto/vídeo ou digite."); }
   };
   document.getElementById("confirmForm").onsubmit=e=>{
     e.preventDefault();
