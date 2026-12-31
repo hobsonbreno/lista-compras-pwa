@@ -26,7 +26,7 @@
   .check.on{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
   .thumb{width:48px;height:48px;object-fit:contain;border-radius:8px;flex:none}
   .grow{flex:1;min-width:0;text-align:left;padding:4px 0} .name{font-size:18px;font-weight:600;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  .done .name{color:var(--dim);text-decoration:line-through} .meta{display:block;color:var(--dim);font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .done .name{color:var(--dim);text-decoration:line-through} .meta{display:block;color:var(--dim);font-size:14px;line-height:1.3}
   .badge{display:inline-block;border-radius:99px;padding:2px 8px;font-size:12px;font-weight:600;background:var(--alt);color:var(--dim);margin-top:2px}
   .badge.warn{background:var(--warnbg);color:var(--warn)}
   .badge.ok{background:var(--okbg);color:var(--ok);font-weight:700}
@@ -97,6 +97,7 @@
 <div class="modal" id="detail"><div class="inner" id="detailInner"></div></div>
 <div class="modal" id="summary"><div class="inner" id="summaryInner"></div></div>
 <div class="modal" id="compare"><div class="inner" id="compareInner"></div></div>
+<div class="modal" id="receipt"><div class="inner" id="receiptInner"></div></div>
 
 <script src="https://cdn.jsdelivr.net/npm/@zxing/library@0.21.3/umd/index.min.js"></script>
 <script>
@@ -112,14 +113,14 @@ const decText=(n,d=2)=> n==null?"":n.toFixed(d).replace(".",",");
 const subtotal=i=> i.pricing==="weight"&&i.pricePerKg!=null ? (i.weightKg||0)*i.pricePerKg : i.qty*(i.unitPrice||0);
 const hasPrice=i=> i.unitPrice!=null||(i.weightKg!=null&&i.pricePerKg!=null);
 
-function newItem(name,pricing="unit"){return{id:uid(),name,brand:"",size:"",qty:1,unitPrice:null,measureType:"unidade",packageSize:null,pricePerBase:null,unitsPerPackage:null,pricing,weightKg:null,tareKg:null,pricePerKg:null,barcode:"",aisle:"",specs:"",expiry:"",imageUrl:null,videoId:null,checked:false};}
+function newItem(name,pricing="unit"){return{id:uid(),name,brand:"",size:"",qty:1,unitPrice:null,measureType:"unidade",packageSize:null,pricePerBase:null,unitsPerPackage:null,packageType:"unidade",innerUnitLabel:"",pricing,weightKg:null,tareKg:null,pricePerKg:null,barcode:"",aisle:"",specs:"",expiry:"",imageUrl:null,videoId:null,checked:false};}
 const baseLabel=t=>(t==="g"||t==="kg")?"kg":"L";
 function packageBase(type,size){ if(size==null||size<=0) return null; if(type==="g"||type==="ml") return size/1000; if(type==="kg"||type==="L") return size; return null; }
 function computePerBase(type,size,price){ const b=packageBase(type,size); return (b==null||price==null)?null:price/b; }
 function parseSizeText(text){ const m=String(text).trim().toLowerCase().match(/([\d.,]+)\s*(kg|g|ml|l)\b/); if(!m) return null; const a=parseDec(m[1]); if(a==null||a<=0) return null; return{measureType:m[2]==="l"?"L":m[2],packageSize:a}; }
 function initialState(){
   const cat=(name,items)=>({id:uid(),name,items:items.map(([n,p])=>newItem(n,p||"unit"))});
-  return {checkoutValue:null,budgetGoal:null,compareOptions:[],categories:[
+  return {checkoutValue:null,budgetGoal:null,compareOptions:[],receiptCheck:null,categories:[
     cat("Higiene e limpeza",[["Papel higiênico"],["Papel toalha"],["Sabão para lavar roupa"],["Detergente"],["Água sanitária"]]),
     cat("Descartáveis",[["Prato descartável"]]),
     cat("Mercearia",[["Arroz"],["Farinha"],["Macarrão"],["Batata palha"],["Lata de milho"],["Azeitona"],["Creme de cebola"]]),
@@ -134,7 +135,8 @@ let state;
 try{ state = JSON.parse(localStorage.getItem(KEY)) || initialState(); }catch{ state = initialState(); }
 if(state.budgetGoal===undefined) state.budgetGoal=null;
 if(!Array.isArray(state.compareOptions)) state.compareOptions=[];
-for(const c of state.categories) for(const i of c.items){ i.measureType=i.measureType||"unidade"; if(i.packageSize===undefined)i.packageSize=null; if(i.pricePerBase===undefined)i.pricePerBase=null; if(i.specs===undefined)i.specs=""; if(i.unitsPerPackage===undefined)i.unitsPerPackage=null; }
+if(state.receiptCheck===undefined) state.receiptCheck=null;
+for(const c of state.categories) for(const i of c.items){ i.measureType=i.measureType||"unidade"; if(i.packageSize===undefined)i.packageSize=null; if(i.pricePerBase===undefined)i.pricePerBase=null; if(i.specs===undefined)i.specs=""; if(i.unitsPerPackage===undefined)i.unitsPerPackage=null; if(!i.packageType)i.packageType="unidade"; if(i.innerUnitLabel===undefined)i.innerUnitLabel=""; }
 let onlyMissing=false, expandedId=null, checkoutOpen=false, confirmDelete=null, scanTarget=null;
 
 function save(){ try{ localStorage.setItem(KEY,JSON.stringify(state)); }catch{} }
@@ -149,6 +151,16 @@ function expiryNote(expiry){ if(!expiry) return null; const [y,m,d]=expiry.split
   return{text:`Validade ${label} · faltam ${days} dias`,status:"ok",days,warn:false}; }
 function expiryBadge(expiry){ const e=expiryNote(expiry); return e?`<span class="badge ${e.status}">${esc(e.text)}</span>`:""; }
 function costPerUnit(i){ return (i.unitPrice!=null&&i.unitsPerPackage!=null&&i.unitsPerPackage>0)?i.unitPrice/i.unitsPerPackage:null; }
+const PACKAGE_OPTIONS=[["unidade","Unidade (avulso)","unidades"],["pacote","Pacote","pacotes"],["fardo","Fardo","fardos"],["bandeja","Bandeja","bandejas"],["caixa","Caixa","caixas"],["quilo","Por quilo (kg)","kg"],["grama","Por grama (g)","g"]];
+const pkgLabel=t=>{const o=PACKAGE_OPTIONS.find(o=>o[0]===t);return o?o[1].replace(/ \(.*\)$/,""):"Unidade";};
+const pkgPlural=t=>{const o=PACKAGE_OPTIONS.find(o=>o[0]===t);return o?o[2]:"unidades";};
+const pkgCount=(t,q)=>q===1?pkgLabel(t).toLowerCase():pkgPlural(t);
+function effPkgType(i){ const t=i.packageType||"unidade"; if(t==="unidade"&&i.pricing==="weight") return "quilo"; return (t==="unidade"&&(i.unitsPerPackage||0)>1)?"pacote":t; }
+const innerLabel=i=>(i.innerUnitLabel||"").trim()||"unidades";
+const innerSingular=i=>{const l=innerLabel(i);return l.endsWith("s")?l.slice(0,-1):l;};
+function packageDescription(i){ const t=effPkgType(i);
+  if(t==="quilo") return "Venda por quilo"; if(t==="grama") return "Venda por grama";
+  return (i.unitsPerPackage!=null&&i.unitsPerPackage>0)?`${pkgLabel(t)} com ${i.unitsPerPackage} ${innerLabel(i)}`:pkgLabel(t); }
 
 function totals(){ let total=0,picked=0,pickedSum=0,estimated=0;
   for(const c of state.categories) for(const i of c.items){ total++; estimated+=subtotal(i);
@@ -166,6 +178,7 @@ function render(){
     <div style="display:flex;gap:8px;flex-wrap:wrap">
       <button class="pill ${onlyMissing?"on":""}" data-act="onlyMissing" type="button">Só o que falta</button>
       <button class="pill" data-act="compare" type="button">Comparador de custo unitário</button>
+      <button class="pill" data-act="receipt" type="button">Confere da nota fiscal</button>
       <button class="pill" data-act="uncheckAll" type="button">Desmarcar todos (nova compra)</button>
     </div></section>`;
 
@@ -181,11 +194,11 @@ function render(){
     if(!visible.length) h+=`<li style="padding:16px" class="dim">${onlyMissing?"Tudo pego nesta categoria.":"Nenhum item aqui ainda."}</li>`;
     for(const item of visible){
       const exp=expiryNote(item.expiry);
-      const pkgLabel=(item.packageSize!=null&&item.measureType!=="unidade")?`${decText(item.packageSize,item.packageSize%1===0?0:3)} ${item.measureType}`:item.size;
-      const meta=[item.aisle?"📍 "+item.aisle:"",item.brand,pkgLabel,(item.pricePerBase!=null&&item.measureType!=="unidade")?`${money(item.pricePerBase)}/${baseLabel(item.measureType)}`:"",costPerUnit(item)!=null?`${money(costPerUnit(item))}/unidade (${item.unitsPerPackage} no pacote)`:"",
+      const sizeLabel=(item.packageSize!=null&&item.measureType!=="unidade")?`${decText(item.packageSize,item.packageSize%1===0?0:3)} ${item.measureType}`:item.size;
+      const meta=[item.aisle?"📍 "+item.aisle:"",item.brand,sizeLabel,(item.pricePerBase!=null&&item.measureType!=="unidade")?`${money(item.pricePerBase)}/${baseLabel(item.measureType)}`:"",(effPkgType(item)!=="unidade"||(item.unitsPerPackage||0)>0)?packageDescription(item):"",costPerUnit(item)!=null?`${money(costPerUnit(item))} por ${innerSingular(item)}`:"",
         item.pricing==="weight"
           ? (item.weightKg!=null&&item.pricePerKg!=null?`${decText(item.weightKg,3)} kg × ${money(item.pricePerKg)}/kg`:"por peso")
-          : (item.unitPrice!=null?`${item.qty} × ${money(item.unitPrice)}`:(item.qty>1?item.qty+" un.":""))
+          : (item.unitPrice!=null?`${item.qty} ${pkgCount(effPkgType(item),item.qty)} × ${money(item.unitPrice)}`:(item.qty>1?item.qty+" "+pkgPlural(effPkgType(item)):""))
       ].filter(Boolean).join(" · ");
       h+=`<li class="${item.checked?"done":""}"><div class="row">
         <button class="check ${item.checked?"on":""}" data-act="toggle" data-cat="${cat.id}" data-id="${item.id}" type="button"
@@ -254,9 +267,16 @@ function editorHtml(cat,item){
     ${field("Marca",text("brand",item.brand,"Marca"))}
     ${field("Unidade / tamanho",text("size",item.size,"Ex.: 5kg, 1L, pct c/ 12"))}
   </div>
-  <div class="seg">
-    <button type="button" data-act="pricing" data-v="unit" data-cat="${cat.id}" data-id="${item.id}" class="${item.pricing==="unit"?"on":""}">Por unidade</button>
-    <button type="button" data-act="pricing" data-v="weight" data-cat="${cat.id}" data-id="${item.id}" class="${item.pricing==="weight"?"on":""}">Por peso (kg)</button>
+  <div style="background:var(--surface);border-radius:16px;padding:12px;margin:12px 0">
+    <b>Embalagem</b>
+    <div class="grid" style="margin-top:8px">
+      <label><span>Tipo de embalagem</span><select data-field="packageType" data-cat="${cat.id}" data-id="${item.id}" aria-label="Tipo de embalagem">
+        ${PACKAGE_OPTIONS.map(([v,l])=>`<option value="${v}" ${effPkgType(item)===v?"selected":""}>${l}</option>`).join("")}
+      </select></label>
+      ${effPkgType(item)!=="quilo"&&effPkgType(item)!=="grama"?field("Unidades dentro da embalagem",dec("unitsPerPackage",item.unitsPerPackage,0)):""}
+      ${effPkgType(item)!=="quilo"&&effPkgType(item)!=="grama"?field("Unidade de dentro (ex.: ovos, rolos, pacotes)",text("innerUnitLabel",item.innerUnitLabel||"","Ex.: ovos")):""}
+      <p style="align-self:end;font-weight:700">${effPkgType(item)==="quilo"||effPkgType(item)==="grama"?"Venda por peso: informe peso e preço por kg abaixo.":costPerUnit(item)!=null?`${packageDescription(item)} · custo de cada ${innerSingular(item)}: ${money(costPerUnit(item))}`:`${packageDescription(item)} · preço da embalagem ÷ unidades dentro = custo de cada ${innerSingular(item)}.`}</p>
+    </div>
   </div>
   ${item.pricing==="unit"?`<div class="grid">
       <label><span>Tipo de medida</span><select data-field="measureType" data-cat="${cat.id}" data-id="${item.id}" aria-label="Tipo de medida">
@@ -266,13 +286,12 @@ function editorHtml(cat,item){
       ${item.measureType!=="unidade"&&item.packageSize!=null?field(`Preço por ${baseLabel(item.measureType)} (calculado, R$)`,dec("pricePerBase",item.pricePerBase)):""}
       ${item.pricePerBase!=null&&item.measureType!=="unidade"?`<p class="dim" style="align-self:end">= R$ ${decText(item.pricePerBase/1000,4)} por ${item.measureType==="g"||item.measureType==="kg"?"grama":"ml"}</p>`:""}
     </div><div class="grid" style="margin-top:12px">
-      <div><span class="dim" style="font-size:14px;font-weight:500">Quantidade</span>
+      <div><span class="dim" style="font-size:14px;font-weight:500">Quantidade de ${pkgPlural(effPkgType(item))} pegas</span>
         <div class="stepper"><button type="button" data-act="qty" data-d="-1" data-cat="${cat.id}" data-id="${item.id}" aria-label="Diminuir quantidade">−</button>
         <b>${item.qty}</b>
         <button type="button" data-act="qty" data-d="1" data-cat="${cat.id}" data-id="${item.id}" aria-label="Aumentar quantidade">＋</button></div></div>
       ${field("Preço da embalagem (R$)",dec("unitPrice",item.unitPrice))}
-      ${field("Unidades no pacote (ex.: 10 pães)",dec("unitsPerPackage",item.unitsPerPackage,0))}
-      <p style="align-self:end;font-weight:700">${costPerUnit(item)!=null?"Custo por unidade: "+money(costPerUnit(item)):"Preço do pacote ÷ unidades = custo por unidade."}</p>
+      ${item.unitsPerPackage>0&&item.qty>1?`<p class="dim" style="align-self:end">${item.qty} ${pkgCount(effPkgType(item),item.qty)} × ${item.unitsPerPackage} ${innerLabel(item)} = ${item.qty*item.unitsPerPackage} ${innerLabel(item)} no total</p>`:""}
     </div>`
   :`<div class="grid">${field("Peso (kg)",dec("weightKg",item.weightKg,3))}${field("Tara (kg)",dec("tareKg",item.tareKg,3))}${field("Preço por kg (R$)",dec("pricePerKg",item.pricePerKg))}
     <label><span>Preço por grama (R$)</span><input data-dec="pricePerGram" data-cat="${cat.id}" data-id="${item.id}" inputmode="decimal" value="${item.pricePerKg==null?"":decText(item.pricePerKg/1000,4)}" placeholder="0,0000" aria-label="Preço por grama"></label>
@@ -298,6 +317,7 @@ function bind(){
     const {act,cat,id,v,d}=el.dataset;
     if(act==="scanTop"){ scanTarget=null; openScanner(); return; }
     else if(act==="compare"){ openCompare(); return; }
+    else if(act==="receipt"){ openReceipt(); return; }
     else if(act==="onlyMissing") onlyMissing=!onlyMissing;
     else if(act==="uncheckAll"){ for(const c of state.categories) for(const i of c.items) i.checked=false; state.checkoutValue=null; }
     else if(act==="toggle"){ const i=findItem(cat,id); if(i) i.checked=!i.checked; }
@@ -318,6 +338,7 @@ function bind(){
     const i=findItem(el.dataset.cat,el.dataset.id); if(!i) return;
     i[el.dataset.field]=el.dataset.field==="barcode"?el.value.replace(/\D/g,""):el.value;
     if(el.dataset.field==="measureType") i.pricePerBase=computePerBase(i.measureType,i.packageSize,i.unitPrice);
+    if(el.dataset.field==="packageType") i.pricing=(el.value==="quilo"||el.value==="grama")?"weight":"unit";
     save(); render(); });
   document.querySelectorAll("[data-dec]").forEach(el=>el.onchange=()=>{
     const i=findItem(el.dataset.cat,el.dataset.id); if(!i) return;
@@ -665,8 +686,10 @@ async function registerByPhoto(file){
   }
   if(code) lookupCode(code); else showConfirm("",null,false);
 }
+let receiptScan=false;
 function scanFinish(raw){
   try{ navigator.vibrate&&navigator.vibrate(120); }catch{}
+  if(receiptScan){ receiptScan=false; closeScanner(); handleReceiptQr(String(raw||"").trim()); return; }
   const parsed=parseScannedContent(raw); scannedExpiry=parsed.expiry; photoInitial=null;
   closeScanner(); lookupCode(parsed.code);
 }
@@ -721,10 +744,12 @@ function closeScanner(){ document.getElementById("scanner").style.display="none"
 document.getElementById("scanClose").onclick=closeScanner;
 document.getElementById("manualForm").onsubmit=e=>{ e.preventDefault();
   const raw=document.getElementById("manualCode").value.trim();
-  if(raw.replace(/\D/g,"").length>=6) scanFinish(raw); };
+  if(receiptScan?raw.length>=6:raw.replace(/\D/g,"").length>=6) scanFinish(raw); };
 document.getElementById("photoRegister").onchange=e=>{
   const file=e.target.files&&e.target.files[0]; e.target.value="";
-  if(file) registerByPhoto(file); };
+  if(!file) return;
+  if(receiptScan){ receiptScan=false; closeScanner(); handleReceiptPhoto(file); return; }
+  registerByPhoto(file); };
 document.getElementById("scanGallery").onchange=e=>{ document.getElementById("scanPhoto").onchange(e); };
 document.getElementById("scanPhoto").onchange=async e=>{
   const file=e.target.files&&e.target.files[0]; e.target.value=""; if(!file) return;
@@ -832,14 +857,16 @@ function showConfirm(code,lookup,loading){
       <label><span>Quantidade / tamanho</span><input name="size" value="${esc(lookup&&lookup.size?lookup.size:(photoInitial?photoInitial.size:""))}" placeholder="Ex.: 2L, 500g"></label>
       <label><span>Preço da prateleira (R$)</span><input name="price" inputmode="decimal" placeholder="0,00" value="${photoInitial&&photoInitial.price!=null?decText(photoInitial.price,2):""}"></label>
       <label><span>Validade</span><input name="expiry" type="date" value="${esc(scannedExpiry)}">${expiryBadge(scannedExpiry)}</label>
-      <label><span>Unidades no pacote (ex.: 10 pães)</span><input name="unitsPerPackage" inputmode="decimal" placeholder="Ex.: 10"></label>
+      <label><span>Tipo de embalagem</span><select name="packageType" aria-label="Tipo de embalagem">${PACKAGE_OPTIONS.map(([v,l])=>`<option value="${v}">${l}</option>`).join("")}</select></label>
+      <label><span>Unidades dentro da embalagem</span><input name="unitsPerPackage" inputmode="decimal" placeholder="Ex.: 30 ovos, 20 pacotes, 2 rolos"></label>
+      <label><span>Unidade de dentro (ex.: ovos, rolos, pacotes)</span><input name="innerUnitLabel" placeholder="Ex.: ovos"></label>
       <label><span>Peso (kg ou g)</span><input name="weightKg" inputmode="decimal" placeholder="0,000" value="${photoInitial&&photoInitial.weightKg!=null?decText(photoInitial.weightKg,3):((parseScaleCode(code)||{}).weightKg!=null?decText(parseScaleCode(code).weightKg,3):"")}"></label>
       <label><span>Tara (kg)</span><input name="tareKg" inputmode="decimal" placeholder="0,000" value="${photoInitial&&photoInitial.tareKg!=null?decText(photoInitial.tareKg,3):""}"></label>
       <label><span>Preço por kg (R$)</span><input name="pricePerKg" inputmode="decimal" placeholder="0,00" value="${photoInitial&&photoInitial.pricePerKg!=null?decText(photoInitial.pricePerKg,2):""}"></label>
       <p class="dim" style="align-self:end;font-size:14px" id="weightSubtotal">${photoInitial&&photoInitial.weightKg!=null&&photoInitial.pricePerKg!=null?"Subtotal do peso: "+money(photoInitial.weightKg*photoInitial.pricePerKg):"Produto por peso: peso × R$/kg"}</p>
       <label class="full"><span>Especificações (base pública)</span><input name="specs" value="${esc(lookup&&lookup.specs?lookup.specs:"")}" placeholder="Conteúdo, embalagem, categoria…"></label>
       <label><span>Corredor / localização</span><input name="aisle" value="${esc(photoInitial?photoInitial.aisle:"")}" placeholder="Ex.: Corredor 3"></label>
-      <label><span>Quantidade</span><input name="qty" type="number" min="1" value="1"></label>
+      <label><span>Quantidade de embalagens pegas</span><input name="qty" type="number" min="1" value="1"></label>
       ${target?"":`<label><span>Categoria</span><select name="category">${state.categories.map(c=>`<option value="${c.id}">${esc(c.name)}</option>`).join("")}</select></label>`}
     </div>
     <p class="dim" style="font-size:14px">${photoInitial&&photoInitial.imageUrl?"Foto associada ao produto. ":""}${photoInitial&&photoInitial.price!=null?"Preço lido da foto — confira. ":""}${scannedExpiry?"Validade lida — confira na embalagem. ":""}Confira nome, preço e validade na prateleira/embalagem e corrija se precisar.</p>
@@ -1044,6 +1071,9 @@ function showConfirm(code,lookup,loading){
       const specs=String(fd.get("specs")||"").trim(); if(specs) i.specs=specs;
       const expiry=String(fd.get("expiry")||""); if(expiry) i.expiry=expiry;
       const unitsPkg=parseDec(fd.get("unitsPerPackage")); if(unitsPkg!=null&&unitsPkg>0) i.unitsPerPackage=unitsPkg;
+      const pkgType=String(fd.get("packageType")||"unidade"); i.packageType=pkgType;
+      const innerLbl=String(fd.get("innerUnitLabel")||"").trim(); if(innerLbl) i.innerUnitLabel=innerLbl;
+      if(pkgType==="quilo"||pkgType==="grama") i.pricing="weight";
       const price=parseDec(fd.get("price"));
       let wKg=parseDec(fd.get("weightKg")), tKg=parseDec(fd.get("tareKg")); const pKg=parseDec(fd.get("pricePerKg"));
       if(wKg!=null&&wKg>10) wKg=wKg/1000; // digitou em gramas: 500 -> 0,500 kg
@@ -1051,7 +1081,7 @@ function showConfirm(code,lookup,loading){
       if(wKg!=null||pKg!=null){ i.pricing="weight";
         if(wKg!=null) i.weightKg=wKg; if(tKg!=null) i.tareKg=tKg; if(pKg!=null) i.pricePerKg=pKg;
         if(price!=null) i.unitPrice=price;
-      } else if(price!=null){ i.pricing="unit"; i.unitPrice=price;
+      } else if(price!=null){ i.pricing=(pkgType==="quilo"||pkgType==="grama")?"weight":"unit"; i.unitPrice=price;
         i.pricePerBase=computePerBase(i.measureType,i.packageSize,price); }
       i.qty=Math.max(1,Number(fd.get("qty"))||1);
       if(photoInitial&&photoInitial.imageUrl) i.imageUrl=photoInitial.imageUrl;
@@ -1093,9 +1123,12 @@ function openDetail(catId,itemId){
       ["Preço por kg",item.pricePerKg!=null?money(item.pricePerKg):"—"],
       ["Preço por grama",item.pricePerKg!=null?"R$ "+decText(item.pricePerKg/1000,4):"—"]);
   }else{
-    rows.push(["Quantidade",String(item.qty)],["Preço da embalagem",item.unitPrice!=null?money(item.unitPrice):"—"]);
-    if(item.unitsPerPackage!=null) rows.push(["Unidades no pacote",String(item.unitsPerPackage)],
-      ["Custo por unidade",costPerUnit(item)!=null?money(costPerUnit(item)):"—"]);
+    rows.push(["Tipo de embalagem",packageDescription(item)],
+      [`Quantidade de ${pkgPlural(effPkgType(item))} pegas`,String(item.qty)],
+      ["Preço da embalagem",item.unitPrice!=null?money(item.unitPrice):"—"]);
+    if(item.unitsPerPackage!=null){ rows.push(["Unidades dentro da embalagem",`${item.unitsPerPackage} ${innerLabel(item)}`],
+      [`Custo de cada ${innerSingular(item)}`,costPerUnit(item)!=null?money(costPerUnit(item)):"—"]);
+      if(item.qty>1) rows.push([`Total de ${innerLabel(item)}`,String(item.qty*item.unitsPerPackage)]); }
     if(item.pricePerBase!=null&&item.measureType!=="unidade")
       rows.push([`Preço por ${baseLabel(item.measureType)}`,money(item.pricePerBase)],
         [item.measureType==="g"||item.measureType==="kg"?"Preço por grama":"Preço por ml","R$ "+decText(item.pricePerBase/1000,4)]);
@@ -1154,7 +1187,7 @@ function openSummary(){
   const inner=({c,i})=>`${i.imageUrl?`<img class="thumb" src="${esc(i.imageUrl)}" alt="">`:""}
     <div class="grow"><span class="name">${esc(i.name)}</span><span class="meta">${esc(c.name)}${
       i.pricing==="weight"?(i.weightKg!=null&&i.pricePerKg!=null?` · ${decText(i.weightKg,3)} kg × ${money(i.pricePerKg)}/kg`:" · por peso")
-      :(i.unitPrice!=null?` · ${i.qty} × ${money(i.unitPrice)}`:"")}${costPerUnit(i)!=null?` · ${money(costPerUnit(i))}/unidade`:""}</span>${expiryBadge(i.expiry)}</div>
+      :(i.unitPrice!=null?` · ${i.qty} ${pkgPlural(effPkgType(i))} × ${money(i.unitPrice)}`:"")}${effPkgType(i)!=="unidade"||(i.unitsPerPackage||0)>0?" · "+packageDescription(i):""}${costPerUnit(i)!=null?` · ${money(costPerUnit(i))} por ${innerSingular(i)}`:""}</span>${expiryBadge(i.expiry)}</div>
     <div class="sub"><b>${hasPrice(i)?money(subtotal(i)):"—"}</b></div>`;
   const line=x=>`<li><div class="row">${inner(x)}</div></li>`;
   const missingLine=({c,i})=>`<li><button type="button" data-scan-missing data-cat="${c.id}" data-id="${i.id}"
@@ -1239,8 +1272,8 @@ function openCompare(){
       ${ranked.length>1?'<button class="btn" id="compareClear" type="button" style="width:100%;margin-top:12px">Limpar comparação</button>':""}`
     :`<p class="dim" style="background:var(--surface);border-radius:16px;padding:24px;text-align:center;margin-top:16px">Nenhuma opção ainda. Adicione duas ou mais (ex.: 10 pães e 6 pães) para ver qual compensa por unidade.</p>`}
     ${fromList.length?`<h2>Da sua lista</h2><ul>${fromList.map(({c,i})=>`<li><div class="row">
-      <div class="grow"><span class="name">${esc(i.name)}</span><span class="meta">${esc(c.name)} · ${i.unitsPerPackage} no pacote · ${money(i.unitPrice||0)}</span></div>
-      <div class="sub"><b>${money(costPerUnit(i))}/un.</b></div></div></li>`).join("")}</ul>`:""}`;
+      <div class="grow"><span class="name">${esc(i.name)}</span><span class="meta">${esc(c.name)} · ${packageDescription(i)} · ${money(i.unitPrice||0)}</span></div>
+      <div class="sub"><b>${money(costPerUnit(i))} por ${innerSingular(i)}</b></div></div></li>`).join("")}</ul>`:""}`;
   document.getElementById("compare").style.display="block";
   document.getElementById("compareClose").onclick=()=>document.getElementById("compare").style.display="none";
   const form=document.getElementById("compareForm");
@@ -1265,6 +1298,196 @@ function openCompare(){
 }
 document.getElementById("compareBtn").onclick=openCompare;
 document.getElementById("summaryBtn").onclick=openSummary;
+
+// ---------- Confere da nota fiscal (NFC-e) ----------
+// Lê a nota (QR, foto via OCR do aparelho ou texto colado), compara com o
+// carrinho pego e aponta preço diferente da prateleira, item pego sem
+// nota, item na nota não pego e quantidade cobrada maior (duplicado).
+function parseReceiptText(text){
+  const items=[]; let total=null, store="";
+  const moneyRe=/(\d{1,3}(?:\.\d{3})*,\d{2}|\d+\.\d{2})/g;
+  const lines=String(text||"").split(/\n+/).map(l=>l.trim()).filter(Boolean);
+  for(const line of lines){
+    const low=line.toLowerCase();
+    if(/valor total|total r\$|vl\.? total/.test(low)){
+      const ms=[...line.matchAll(moneyRe)]; if(ms.length) total=parseDec(ms[ms.length-1][1]);
+      continue;
+    }
+    // "2 UN x 5,00 10,00" / "0,500 KG x 61,19 30,60" / "2 x 25,90 = 51,80"
+    const m=line.match(/(\d+(?:[.,]\d+)?)\s*(?:UN|UND|KG|G|L|ML|PC|CX)?\s*[xX]\s*R?\$?\s*(\d{1,3}(?:\.\d{3})*,\d{2}|\d+\.\d{2})(?:\s*=?\s*R?\$?\s*(\d{1,3}(?:\.\d{3})*,\d{2}|\d+\.\d{2}))?/);
+    if(m){
+      let name=line.slice(0,m.index).replace(/^\d{1,4}\s+/,"").replace(/^\d{8,14}\s+/,"").replace(/[-–|]+$/,"").trim();
+      const qty=parseDec(m[1]), unitPrice=parseDec(m[2]);
+      const tot=m[3]!=null?parseDec(m[3]):(qty!=null&&unitPrice!=null?qty*unitPrice:null);
+      if(name.length>=3&&qty>0) items.push({name:name.slice(0,200),code:"",qty,unitPrice,total:tot});
+      continue;
+    }
+    // Linha "NOME ... 10,00" com quantidade 1 implícita só se parecer item.
+    const tail=line.match(/^(.{4,}?)\s+R?\$?\s*(\d{1,3}(?:\.\d{3})*,\d{2})$/);
+    if(tail&&!/(total|troco|desconto|imposto|tributo|pagamento|dinheiro|cartao|cartão|pix|subtotal)/i.test(low)){
+      const name=tail[1].replace(/^\d{1,4}\s+/,"").trim();
+      if(/[a-zà-ú]{3}/i.test(name)) items.push({name:name.slice(0,200),code:"",qty:1,unitPrice:parseDec(tail[2]),total:parseDec(tail[2])});
+    }
+  }
+  if(lines.length&&/[a-zà-ú]{3}/i.test(lines[0])&&lines[0].length<80) store=lines[0];
+  return {store,total,items};
+}
+function normalizeName(name){
+  const stop=new Set(["de","da","do","das","dos","com","sem","un","und","kg","g","ml","l","pct","pc","cx","tipo"]);
+  return String(name||"").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"")
+    .replace(/[^a-z0-9 ]/g," ").split(/\s+/)
+    .filter(t=>t.length>1&&!stop.has(t)&&!/^\d+$/.test(t));
+}
+function nameScore(a,b){
+  const ta=new Set(normalizeName(a)), tb=new Set(normalizeName(b));
+  if(!ta.size||!tb.size) return 0;
+  const matched=[...ta].filter(t=>tb.has(t)).length;
+  if(!matched) return 0;
+  return 0.6*(matched/Math.min(ta.size,tb.size))+0.4*(matched/new Set([...ta,...tb]).size);
+}
+function compareReceipt(receipt){
+  const picked=[], all=[];
+  for(const c of state.categories) for(const i of c.items){ all.push(i); if(i.checked) picked.push(i); }
+  const pairs=[];
+  receipt.items.forEach((r,ri)=>picked.forEach((item,pi)=>{
+    const score=(r.code&&item.barcode&&r.code===item.barcode)?2:nameScore(r.name,(item.brand||"")+" "+item.name);
+    if(score>=0.4) pairs.push({r:ri,p:pi,score});
+  }));
+  pairs.sort((a,b)=>b.score-a.score);
+  const matchedR=new Map(), matchedP=new Set();
+  for(const pr of pairs){ if(matchedR.has(pr.r)||matchedP.has(pr.p)) continue; matchedR.set(pr.r,pr.p); matchedP.add(pr.p); }
+  const divergences=[]; let okCount=0;
+  receipt.items.forEach((r,ri)=>{
+    const pi=matchedR.get(ri);
+    if(pi===undefined){
+      const inList=all.some(i=>nameScore(r.name,(i.brand||"")+" "+i.name)>=0.4);
+      divergences.push({kind:"nota-sem-pegar",title:"Na nota, não foi pego: "+r.name,
+        detail:decText(r.qty,r.qty%1===0?0:3)+" × "+(r.unitPrice!=null?money(r.unitPrice):"—")+(inList?" · está na sua lista, mas não marcado como pego":" · não estava no carrinho"),
+        value:r.total!=null?r.total:(r.unitPrice!=null?r.qty*r.unitPrice:0)});
+      return;
+    }
+    const item=picked[pi], isWeight=item.pricing==="weight";
+    const pickedQty=isWeight?(item.weightKg||0):item.qty;
+    const shelfPrice=isWeight?item.pricePerKg:item.unitPrice;
+    let diverged=false;
+    if(shelfPrice!=null&&r.unitPrice!=null&&Math.abs(r.unitPrice-shelfPrice)>=0.01){
+      const diff=r.unitPrice-shelfPrice;
+      divergences.push({kind:"preco",title:"Preço diferente: "+item.name,
+        detail:"Prateleira "+money(shelfPrice)+(isWeight?"/kg":"")+" · nota "+money(r.unitPrice)+(isWeight?"/kg":"")+" · "+(diff>0?"cobrou":"cobrou menos")+" "+money(Math.abs(diff))+" por "+(isWeight?"kg":pkgLabel(effPkgType(item)).toLowerCase()),
+        value:diff*pickedQty});
+      diverged=true;
+    }
+    if(r.qty>pickedQty+0.001){
+      const excess=r.qty-pickedQty;
+      divergences.push({kind:"quantidade",title:"Quantidade cobrada maior: "+item.name,
+        detail:"Você pegou "+decText(pickedQty,pickedQty%1===0?0:3)+(isWeight?" kg":" "+pkgCount(effPkgType(item),pickedQty))+" · nota cobrou "+decText(r.qty,r.qty%1===0?0:3)+" · excesso de "+decText(excess,excess%1===0?0:3)+" (possível duplicado no caixa)",
+        value:excess*(r.unitPrice!=null?r.unitPrice:(shelfPrice||0))});
+      diverged=true;
+    }
+    if(!diverged) okCount++;
+  });
+  picked.forEach((item,pi)=>{
+    if(matchedP.has(pi)) return;
+    divergences.push({kind:"pego-sem-nota",title:"Pego, não veio na nota: "+item.name,
+      detail:packageDescription(item)+" · subtotal registrado "+(hasPrice(item)?money(subtotal(item)):"sem preço"),
+      value:-subtotal(item)});
+  });
+  const cartTotal=picked.reduce((a,i)=>a+subtotal(i),0);
+  const receiptTotal=receipt.total!=null?receipt.total:receipt.items.reduce((a,r)=>a+(r.total||0),0);
+  return {divergences,okCount,cartTotal,receiptTotal,pickedCount:picked.length};
+}
+let receiptError="";
+function saveReceipt(parsed,source){
+  if(!parsed.items.length){
+    receiptError="Não consegui ler itens nessa nota. Tente foto mais perto, com luz, ou cole o texto da nota.";
+    openReceipt(); return;
+  }
+  state.receiptCheck={checkedAt:Date.now(),source,store:parsed.store||"",total:parsed.total,items:parsed.items};
+  receiptError=""; save(); openReceipt();
+}
+async function handleReceiptQr(content){
+  if(/^https?:\/\//i.test(content)){
+    try{
+      const res=await fetch(content);
+      if(res.ok){
+        const html=await res.text();
+        const text=html.replace(/<script[\s\S]*?<\/script>/gi," ").replace(/<style[\s\S]*?<\/style>/gi," ")
+          .replace(/<[^>]+>/g,"\n").replace(/&nbsp;/gi," ").replace(/&amp;/gi,"&");
+        const parsed=parseReceiptText(text);
+        if(parsed.items.length){ saveReceipt(parsed,"qr"); return; }
+      }
+    }catch{}
+    receiptError="Li o QR Code, mas a consulta da SEFAZ não devolveu os itens aqui. Tire uma foto da nota impressa ou cole o texto dela para conferir.";
+    openReceipt(); return;
+  }
+  saveReceipt(parseReceiptText(content),"qr");
+}
+async function handleReceiptPhoto(file){
+  try{
+    const text=await ocrPhoto(file);
+    saveReceipt(parseReceiptText(text),"foto");
+  }catch{
+    receiptError="Não consegui ler a foto da nota. Cole o texto dela ou tente outra foto.";
+    openReceipt();
+  }
+}
+function openReceipt(){
+  const receipt=state.receiptCheck||null;
+  const report=receipt?compareReceipt(receipt):null;
+  const kindLabel={preco:"PREÇO",quantidade:"QUANTIDADE","pego-sem-nota":"SEM NOTA","nota-sem-pegar":"NÃO PEGO"};
+  document.getElementById("receiptInner").innerHTML=`
+    <div style="display:flex;justify-content:space-between;align-items:center">
+      <h2 style="margin:8px 0">Confere da nota fiscal</h2>
+      <button class="iconbtn" id="receiptClose" type="button" aria-label="Fechar confere da nota" style="background:var(--alt)">✕</button></div>
+    <p class="dim">Escaneie o QR Code da NFC-e, tire foto da nota ou cole o texto dela. Eu comparo com o carrinho pego e aponto preço diferente do da prateleira, item pego que não veio na nota, item na nota que não foi pego e quantidade cobrada maior (duplicado no caixa).</p>
+    <div style="display:grid;gap:8px">
+      <button class="btn primary" id="receiptScan" type="button" style="min-height:56px;font-size:18px">▦ Escanear QR Code da nota</button>
+      <div class="btn" style="position:relative;display:flex;align-items:center;justify-content:center;background:var(--alt);min-height:56px;font-size:18px">📷 Foto da nota fiscal
+        <input type="file" accept="image/*" capture="environment" id="receiptPhoto" aria-label="Tirar foto da nota fiscal" style="position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer"></div>
+      <label><span>Ou cole o texto/link da nota</span>
+        <textarea id="receiptText" rows="4" placeholder="Cole aqui o texto da NFC-e ou o link do QR Code…" style="width:100%"></textarea></label>
+      <button class="btn" id="receiptPaste" type="button" style="background:var(--alt);min-height:52px">Conferir texto colado</button>
+      ${receiptError?`<p role="alert" style="background:var(--warnbg);color:var(--warn);border-radius:12px;padding:10px 12px;font-weight:700">${esc(receiptError)}</p>`:""}
+    </div>
+    ${receipt&&report?`
+    <h3 style="margin:20px 0 8px">Relatório${receipt.store?" · "+esc(receipt.store):""}</h3>
+    <div style="background:var(--surface);border-radius:16px;padding:16px">
+      <p style="display:flex;justify-content:space-between;margin:4px 0"><span class="dim">Total da nota</span><b>${money(report.receiptTotal)}</b></p>
+      <p style="display:flex;justify-content:space-between;margin:4px 0"><span class="dim">Carrinho pego (${report.pickedCount} itens)</span><b>${money(report.cartTotal)}</b></p>
+      <p style="display:flex;justify-content:space-between;margin:4px 0"><span class="dim">Diferença (nota − carrinho)</span>
+        <b style="color:${Math.abs(report.receiptTotal-report.cartTotal)<0.01?"var(--ok)":"var(--danger)"}">${money(report.receiptTotal-report.cartTotal)}</b></p>
+      <p class="dim" style="font-size:14px">${report.okCount} ${report.okCount===1?"item conferiu":"itens conferiram"} sem divergência · ${receipt.items.length} itens na nota · conferido em ${new Date(receipt.checkedAt).toLocaleString("pt-BR")}</p>
+    </div>
+    ${report.divergences.length===0
+      ?`<p style="background:var(--okbg);color:var(--ok);border-radius:16px;padding:16px;text-align:center;font-size:18px;font-weight:800">✓ Nenhuma divergência: a nota bate com o carrinho.</p>`
+      :`<ul style="background:none;overflow:visible;display:grid;gap:8px;margin-top:12px">${report.divergences.map(d=>`
+        <li style="background:var(--surface);border-radius:16px;padding:12px 16px;border:0">
+          <div style="display:flex;justify-content:space-between;gap:12px;align-items:start">
+            <span class="name" style="white-space:normal"><span class="badge ${d.kind==="preco"?"soon":d.kind==="quantidade"?"expired":""}">${kindLabel[d.kind]}</span> ${esc(d.title)}</span>
+            <b style="color:${d.value>0?"var(--danger)":"var(--ok)"};white-space:nowrap">${d.value>0?"+":""}${money(d.value)}</b>
+          </div>
+          <span class="meta">${esc(d.detail)}</span>
+        </li>`).join("")}</ul>
+      <p class="dim" style="font-size:14px">Valores em vermelho são quanto a nota cobrou a mais naquele ponto. Confira na nota impressa antes de reclamar no caixa.</p>`}
+    `:""}`;
+  document.getElementById("receipt").style.display="block";
+  document.getElementById("receiptClose").onclick=()=>document.getElementById("receipt").style.display="none";
+  document.getElementById("receiptScan").onclick=()=>{
+    document.getElementById("receipt").style.display="none";
+    receiptScan=true; scanTarget=null; openScanner();
+  };
+  document.getElementById("receiptPhoto").onchange=e=>{
+    const file=e.target.files&&e.target.files[0]; e.target.value="";
+    if(file) handleReceiptPhoto(file);
+  };
+  document.getElementById("receiptPaste").onclick=()=>{
+    const t=document.getElementById("receiptText").value.trim();
+    if(!t){ receiptError="Cole o texto ou o link da nota primeiro."; openReceipt(); return; }
+    if(/^https?:\/\//i.test(t)) handleReceiptQr(t);
+    else saveReceipt(parseReceiptText(t),"texto");
+  };
+}
+
 
 save(); render();
 if("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").then(r=>r.update()).catch(()=>{});
