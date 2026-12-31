@@ -476,6 +476,8 @@ function parseShelfText(text){
     ||text.match(/\b(\d{2})[\/.](\d{2})[\/.](20\d{2})\b/);
   if(dateMatch){ const yy=dateMatch[3].length===2?"20"+dateMatch[3]:dateMatch[3];
     expiry=`${yy}-${dateMatch[2]}-${dateMatch[1]}`; }
+  if(!expiry){ const my=text.match(/(?:val|validade|venc)[^0-9]{0,12}(0[1-9]|1[0-2])[\/.](\d{2})\b/i);
+    if(my) expiry=`20${my[2]}-${my[1]}-01`; }
   const aisleMatch=text.match(/corredor\s*([0-9]+[a-z]?)/i);
   if(aisleMatch) aisle="Corredor "+aisleMatch[1];
   const sizeMatches=[...text.matchAll(/\b(\d+(?:[.,]\d+)?\s*(?:kg|g|ml|l))\b/gi)]
@@ -537,9 +539,10 @@ function parseSpokenText(raw){
   name=name.replace(/\s+(zero|um|uma|dois|duas|três|tres|quatro|cinco|seis|sete|oito|nove|dez|onze|doze|treze|catorze|quatorze|quinze|dezesseis|dezessete|dezoito|dezenove|vinte|trinta|quarenta|cinquenta|sessenta|setenta|oitenta|noventa|cem|cento)(\s+e\s+\w+)?\s+reais?(\s+e\s+.*)?$/i,"").trim();
   if(/^(reais?|centavos?)$/i.test(name)) name="";
   let brand="";
-  for(const b of ["Kicaldo","Cepêra"]){
-    if(new RegExp("\\b"+b+"\\b","i").test(name)){ brand=b;
-      name=name.replace(new RegExp("\\s*\\b"+b+"\\b\\s*","i")," ").replace(/\s+/g," ").trim(); }
+  for(const b of ["Kicaldo","Cepêra","Tambaú","Tambau"]){
+    if(new RegExp("(^|\\s)"+b+"(\\s|$)","i").test(name)){ brand=b;
+      name=name.replace(new RegExp("\\s*"+b+"\\s*","i")," ").replace(/\s+/g," ").trim();
+      if(b==="Tambau") brand="Tambaú"; }
   }
   return {name:name.slice(0,80),brand,size:"",price,expiry,aisle};
 }
@@ -787,10 +790,60 @@ function showConfirm(code,lookup,loading){
       ${target?"":`<button class="btn ${existing?"":"primary"}" type="submit" name="mode" value="new" style="height:56px">Adicionar e marcar pego</button>`}
     </div></form>`;
   document.getElementById("confirmClose").onclick=()=>{ modal.style.display="none"; scanTarget=null; };
+  // Microfone ao lado de cada campo: fala e preenche só aquele campo.
+  document.querySelectorAll("#confirmForm input").forEach(input=>{
+    const btn=document.createElement("button");
+    btn.type="button"; btn.textContent="🎤";
+    btn.setAttribute("aria-label","Falar "+(input.name||"campo"));
+    btn.style.cssText="height:44px;width:48px;border-radius:12px;background:var(--alt);font-size:18px;margin-top:4px";
+    btn.onclick=ev=>{
+      ev.preventDefault();
+      const Rec=window.SpeechRecognition||window.webkitSpeechRecognition;
+      if(!Rec){ showFillNote("Este navegador não libera o microfone. Digite o campo."); return; }
+      btn.textContent="🔴";
+      try{
+        const rec=new Rec(); rec.lang="pt-BR"; rec.interimResults=false; rec.continuous=false;
+        rec.onresult=e=>{
+          const text=(e.results[0]&&e.results[0][0].transcript||"").trim();
+          btn.textContent="🎤";
+          if(!text) return;
+          if(input.type==="date"){
+            const full=text.match(/(\d{1,2})\/(\d{1,2})\/(\d{2,4})/);
+            const my=text.match(/(0?[1-9]|1[0-2])\/(\d{2})\b/);
+            if(full) input.value=(full[3].length===2?"20"+full[3]:full[3])+"-"+full[2].padStart(2,"0")+"-"+full[1].padStart(2,"0");
+            else if(my) input.value="20"+my[2]+"-"+my[1].padStart(2,"0")+"-01";
+          } else if(["price","weightKg","tareKg","pricePerKg","qty"].includes(input.name)){
+            const parsed=parseSpokenText(text);
+            const num=text.replace(/\./g,"").match(/(\d+)(?:,(\d+))?/);
+            const value=input.name==="price"&&parsed.price!==null?parsed.price
+              :num?Number(num[1]+"."+(num[2]||"0")):null;
+            if(value!==null) input.value=String(value).replace(".",",");
+          } else {
+            input.value=text.replace(/[.]$/,"").trim();
+            if(input.name==="name"){ const cid=suggestCategoryId(input.value);
+              const sel=document.querySelector('#confirmForm [name="category"]');
+              if(cid&&sel) sel.value=cid; }
+          }
+          input.dispatchEvent(new Event("input",{bubbles:true}));
+        };
+        rec.onerror=()=>{ btn.textContent="🎤"; };
+        rec.onend=()=>{ btn.textContent="🎤"; };
+        rec.start();
+        setTimeout(()=>{ try{rec.stop();}catch(e){} },8000);
+      }catch(e){ btn.textContent="🎤"; }
+    };
+    input.insertAdjacentElement("afterend",btn);
+  });
+
   const fillNote=document.getElementById("fillNote");
   const showFillNote=t=>{ fillNote.textContent=t; fillNote.style.display="block"; };
   const setField=(name,value)=>{ const el=document.querySelector(`#confirmForm [name="${name}"]`);
     if(el&&value!==null&&value!==""){
+      if(name==="name"&&el.value.trim()&&value.trim().split(/\s+/).length===1){
+        const brandEl=document.querySelector('#confirmForm [name="brand"]');
+        if(brandEl&&!brandEl.value.trim()) brandEl.value=value.trim();
+        return;
+      }
       if((name==="name"||name==="brand"||name==="size")&&el.value.trim()
         &&nameScore(el.value)>=nameScore(value)) return;
       el.value=value;
