@@ -44,9 +44,11 @@
   .addrow{display:flex;gap:8px;margin-top:8px} .addrow input{flex:1;border:1px dashed var(--border);border-radius:12px;background:transparent;color:var(--text);padding:8px 12px}
   .addrow button{border-radius:12px;background:var(--alt);padding:0 16px;font-weight:700}
   footer{position:fixed;left:0;right:0;bottom:0;background:var(--surface);border-top:1px solid var(--border);padding-bottom:calc(env(safe-area-inset-bottom) + 8px);box-shadow:0 -4px 24px rgba(0,0,0,.08);z-index:10}
-  .foot{max-width:760px;margin:0 auto;padding:12px 16px;display:flex;flex-wrap:wrap;align-items:center;gap:10px}
-  .foot .total{flex:1 1 100%;min-width:0} .foot .total b{font-size:34px;display:block;white-space:nowrap;line-height:1.1}
-  .foot .btn{flex:1;font-size:13px;padding:0 2px;min-width:0;white-space:nowrap}
+  .foot{max-width:760px;margin:0 auto;padding:12px 12px;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));align-items:stretch;gap:6px}
+  .foot .total{grid-column:1/-1;min-width:0} .foot .total b{font-size:34px;display:block;white-space:nowrap;line-height:1.1}
+  .foot .btn{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;height:64px;font-size:12px;line-height:1;padding:0;min-width:0;overflow:hidden;white-space:nowrap}
+  .foot .btn .ic{font-size:18px;line-height:1}
+  .foot .btn .lb{max-width:100%;overflow:hidden;text-overflow:ellipsis}
   .btn{border-radius:16px;padding:0 8px;height:56px;font-weight:800;font-size:16px;background:var(--alt)}
   .btn.primary{background:var(--accent);color:var(--on-accent)} .btn.on{background:var(--accent);color:var(--on-accent)}
   #checkout{max-width:760px;margin:0 auto;padding:12px 16px;border-bottom:1px solid var(--border);display:none;max-height:45dvh;overflow-y:auto;overscroll-behavior:contain}
@@ -66,11 +68,11 @@
   <div id="checkout"></div>
   <div class="foot">
     <div class="total"><span class="dim" id="footLabel"></span><b id="footTotal"></b><span id="footGoal" style="font-size:14px;font-weight:600"></span></div>
-    <button class="btn" id="checkoutBtn" type="button" aria-label="Abrir painel do caixa e meta">Caixa</button>
-    <button class="btn" id="summaryBtn" type="button">Resumo</button>
-    <button class="btn" id="receiptBtn" type="button" aria-label="Confere nota fiscal" style="font-weight:800">🧾 Confere</button>
-    <button class="btn" id="compareBtn" type="button">Comparar</button>
-    <button class="btn primary" id="scanBtn" type="button">Escanear</button>
+    <button class="btn" id="checkoutBtn" type="button" aria-label="Caixa e meta"><span class="ic" aria-hidden="true">🛒</span><span class="lb">Caixa</span></button>
+    <button class="btn" id="summaryBtn" type="button"><span class="ic" aria-hidden="true">☰</span><span class="lb">Resumo</span></button>
+    <button class="btn" id="receiptBtn" type="button" aria-label="Confere nota fiscal" style="font-weight:800"><span class="ic" aria-hidden="true">🧾</span><span class="lb">Confere</span></button>
+    <button class="btn" id="compareBtn" type="button" aria-label="Comparar custo unitário"><span class="ic" aria-hidden="true">⚖️</span><span class="lb">Comparar</span></button>
+    <button class="btn primary" id="scanBtn" type="button"><span class="ic" aria-hidden="true">▦</span><span class="lb">Escanear</span></button>
   </div>
 </footer>
 
