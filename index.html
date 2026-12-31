@@ -607,8 +607,12 @@ function showConfirm(code,lookup,loading){
       <h2 style="margin:8px 0">Produto escaneado</h2>
       <button class="iconbtn" id="confirmClose" type="button" aria-label="Cancelar" style="background:var(--alt)">✕</button></div>
     <div class="card">
-      ${(photoInitial&&photoInitial.imageUrl)||(lookup&&lookup.imageUrl)?`<img src="${esc((photoInitial&&photoInitial.imageUrl)||lookup.imageUrl)}" alt="${esc((lookup&&lookup.name)||"Foto do produto")}">`
-        :`<div style="width:96px;height:96px;border-radius:12px;background:var(--alt);display:flex;align-items:center;justify-content:center;font-size:40px">▦</div>`}
+      <div style="position:relative;width:112px;height:112px;flex-shrink:0;border-radius:12px;background:var(--alt);overflow:hidden">
+        ${(photoInitial&&photoInitial.imageUrl)||(lookup&&lookup.imageUrl)?`<img src="${esc((photoInitial&&photoInitial.imageUrl)||lookup.imageUrl)}" alt="${esc((lookup&&lookup.name)||"Foto do produto")}" style="width:100%;height:100%;object-fit:contain">`
+          :`<div style="width:100%;height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;font-size:34px">📷<span style="font-size:12px;font-weight:700">Toque p/ foto</span></div>`}
+        <span style="position:absolute;left:0;right:0;bottom:0;background:rgba(0,0,0,.55);color:#fff;text-align:center;font-size:11px;font-weight:700;padding:2px 0">📷 foto preenche</span>
+        <input type="file" accept="image/*" capture="environment" id="confirmImageTap" aria-label="Tocar na imagem para tirar foto do produto e preencher automaticamente" style="position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer">
+      </div>
       <div><div class="dim" style="font-size:14px">Código de barras</div>
         <div style="font-size:18px;font-weight:700">${esc(code)}</div>
         ${loading?'<div class="dim">Buscando na base pública…</div>':""}
@@ -644,12 +648,16 @@ function showConfirm(code,lookup,loading){
   const showFillNote=t=>{ fillNote.textContent=t; fillNote.style.display="block"; };
   const setField=(name,value)=>{ const el=document.querySelector(`#confirmForm [name="${name}"]`);
     if(el&&value!==null&&value!=="") el.value=value; };
-  document.getElementById("confirmPhotoFill").onchange=async e=>{
+  const photoFillHandler=async e=>{
     const file=e.target.files&&e.target.files[0]; e.target.value=""; if(!file) return;
     showFillNote("Lendo a foto e preenchendo…");
     const photoUrl=await compressPhoto(file).catch(()=>null);
     if(photoUrl){ photoInitial={...(photoInitial||{name:"",brand:"",size:"",price:null,aisle:""}),imageUrl:photoUrl};
-      const img=inner.querySelector("img"); if(img) img.src=photoUrl; }
+      const tap=document.getElementById("confirmImageTap");
+      if(tap&&tap.parentElement){ let img=tap.parentElement.querySelector("img");
+        if(!img){ img=document.createElement("img"); img.style.cssText="width:100%;height:100%;object-fit:contain";
+          tap.parentElement.insertBefore(img,tap.parentElement.firstChild); }
+        img.src=photoUrl; } }
     try{
       const parsed=parseShelfText(await ocrPhoto(file));
       setField("name",parsed.name); setField("size",parsed.size);
@@ -661,6 +669,8 @@ function showConfirm(code,lookup,loading){
         :"Foto associada, mas não li nome/preço/validade nela. Complete abaixo ou fale os dados.");
     }catch{ showFillNote("Foto associada, mas a leitura falhou. Complete abaixo ou fale os dados."); }
   };
+  document.getElementById("confirmPhotoFill").onchange=photoFillHandler;
+  document.getElementById("confirmImageTap").onchange=photoFillHandler;
   document.getElementById("confirmVoiceFill").onclick=()=>{
     const Rec=window.SpeechRecognition||window.webkitSpeechRecognition;
     if(!Rec){ showFillNote("Este navegador não libera o microfone para falar. Use a foto ou digite."); return; }
