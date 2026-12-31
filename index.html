@@ -71,16 +71,18 @@
 <div class="modal scanwrap" id="scanner">
   <div class="inner">
     <div style="display:flex;justify-content:space-between;align-items:center">
-      <h2 style="margin:8px 0;color:#fff">Escanear código de barras</h2>
+      <h2 style="margin:8px 0;color:#fff">Escanear código de barras ou QR Code</h2>
       <button class="iconbtn" id="scanClose" type="button" aria-label="Fechar" style="background:rgba(255,255,255,.15);color:#fff">✕</button>
     </div>
     <video id="video" playsinline muted></video>
     <p id="scanStatus" style="text-align:center;color:rgba(255,255,255,.85)">Abrindo a câmera…</p>
     <div class="btn" style="position:relative;display:flex;align-items:center;justify-content:center;background:var(--accent);color:#fff;margin-top:8px">📷 Tirar foto do código<input type="file" accept="image/*" capture="environment" id="scanPhoto" aria-label="Tirar foto do código de barras" style="position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer"></div>
     <div class="btn" style="position:relative;display:flex;align-items:center;justify-content:center;background:rgba(255,255,255,.15);color:#fff;margin-top:8px">Escolher foto da galeria<input type="file" accept="image/*" id="scanGallery" aria-label="Escolher foto do código de barras da galeria" style="position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer"></div>
+    <div class="btn" style="position:relative;display:flex;align-items:center;justify-content:center;background:#fcd34d;color:#000;margin-top:8px">📷 Cadastrar pela foto da prateleira<input type="file" accept="image/*" capture="environment" id="photoRegister" aria-label="Cadastrar produto pela foto da prateleira" style="position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer"></div>
+    <p style="text-align:center;color:rgba(255,255,255,.7);font-size:14px">A foto tenta ler nome, preço, validade e corredor da etiqueta/embalagem.</p>
     <p id="scanError" style="display:none;background:rgba(251,191,36,.2);color:#fde68a;border-radius:12px;padding:8px 12px"></p>
     <form id="manualForm" style="display:flex;gap:8px;margin-top:16px">
-      <input id="manualCode" inputmode="numeric" placeholder="Ou digite o código" aria-label="Digitar código de barras"
+      <input id="manualCode" placeholder="Ou digite/cole o código" aria-label="Digitar código de barras"
         style="flex:1;border-radius:12px;border:1px solid rgba(255,255,255,.3);background:rgba(255,255,255,.1);color:#fff;padding:8px 12px">
       <button class="btn primary" type="submit">Buscar</button>
     </form>
@@ -105,7 +107,7 @@ const decText=(n,d=2)=> n==null?"":n.toFixed(d).replace(".",",");
 const subtotal=i=> i.pricing==="weight" ? (i.weightKg||0)*(i.pricePerKg||0) : i.qty*(i.unitPrice||0);
 const hasPrice=i=> i.pricing==="weight" ? (i.weightKg!=null&&i.pricePerKg!=null) : i.unitPrice!=null;
 
-function newItem(name,pricing="unit"){return{id:uid(),name,brand:"",size:"",qty:1,unitPrice:null,measureType:"unidade",packageSize:null,pricePerBase:null,pricing,weightKg:null,pricePerKg:null,barcode:"",expiry:"",imageUrl:null,checked:false};}
+function newItem(name,pricing="unit"){return{id:uid(),name,brand:"",size:"",qty:1,unitPrice:null,measureType:"unidade",packageSize:null,pricePerBase:null,pricing,weightKg:null,pricePerKg:null,barcode:"",aisle:"",expiry:"",imageUrl:null,checked:false};}
 const baseLabel=t=>(t==="g"||t==="kg")?"kg":"L";
 function packageBase(type,size){ if(size==null||size<=0) return null; if(type==="g"||type==="ml") return size/1000; if(type==="kg"||type==="L") return size; return null; }
 function computePerBase(type,size,price){ const b=packageBase(type,size); return (b==null||price==null)?null:price/b; }
@@ -167,7 +169,7 @@ function render(){
     for(const item of visible){
       const exp=expiryNote(item.expiry);
       const pkgLabel=(item.packageSize!=null&&item.measureType!=="unidade")?`${decText(item.packageSize,item.packageSize%1===0?0:3)} ${item.measureType}`:item.size;
-      const meta=[item.brand,pkgLabel,(item.pricePerBase!=null&&item.measureType!=="unidade")?`${money(item.pricePerBase)}/${baseLabel(item.measureType)}`:"",
+      const meta=[item.aisle?"📍 "+item.aisle:"",item.brand,pkgLabel,(item.pricePerBase!=null&&item.measureType!=="unidade")?`${money(item.pricePerBase)}/${baseLabel(item.measureType)}`:"",
         item.pricing==="weight"
           ? (item.weightKg!=null&&item.pricePerKg!=null?`${decText(item.weightKg,3)} kg × ${money(item.pricePerKg)}/kg`:"por peso")
           : (item.unitPrice!=null?`${item.qty} × ${money(item.unitPrice)}`:(item.qty>1?item.qty+" un.":""))
@@ -182,7 +184,10 @@ function render(){
         </button>
         <div class="sub"><b style="${item.checked?"":"color:var(--dim)"}">${hasPrice(item)?money(subtotal(item)):"—"}</b>
           <span>${item.checked?"no carrinho":"subtotal"}</span></div>
-        <button class="iconbtn" data-act="expand" data-id="${item.id}" type="button" aria-label="Editar ${esc(item.name)}">⌄</button>
+        <div style="display:flex;flex-direction:column">
+          <button class="iconbtn" data-act="expand" data-id="${item.id}" type="button" aria-label="Editar ${esc(item.name)}">✎</button>
+          <button class="iconbtn" data-act="askDeleteItem" data-id="${item.id}" type="button" aria-label="Excluir ${esc(item.name)}" style="color:var(--danger)">🗑</button>
+        </div>
       </div>${expandedId===item.id?editorHtml(cat,item):""}</li>`;
     }
     h+=`</ul><form class="addrow" data-add="${cat.id}">
@@ -251,6 +256,7 @@ function editorHtml(cat,item){
     <p class="dim" style="align-self:end">${item.weightKg!=null?"= "+decText(item.weightKg*1000,0)+" g no carrinho":"Peso × preço por kg = valor do item."}</p></div>`}
   <div class="grid" style="margin-top:12px">
     ${field("Validade",text("expiry",item.expiry,"","date"))}
+    ${field("Corredor / localização",text("aisle",item.aisle||"","Ex.: Corredor 3"))}
     ${field("Código de barras",text("barcode",item.barcode,"Sem código"))}
   </div>
   <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:16px">
@@ -275,6 +281,7 @@ function bind(){
     else if(act==="pricing"){ const i=findItem(cat,id); if(i) i.pricing=v; }
     else if(act==="qty"){ const i=findItem(cat,id); if(i) i.qty=Math.max(1,i.qty+Number(d)); }
     else if(act==="askDelete") confirmDelete=id;
+    else if(act==="askDeleteItem"){ confirmDelete=id; expandedId=id; }
     else if(act==="deleteItem"){ const c=state.categories.find(c=>c.id===cat); if(c) c.items=c.items.filter(i=>i.id!==id); confirmDelete=null; expandedId=null; }
     else if(act==="deleteCat"){ state.categories=state.categories.filter(c=>c.id!==cat); confirmDelete=null; }
     else if(act==="renameCat"){ const c=state.categories.find(c=>c.id===cat); const name=prompt("Nome da categoria",c?c.name:"");
@@ -313,13 +320,13 @@ document.getElementById("scanBtn").onclick=()=>{ scanTarget=null; openScanner();
 // Leitor nativo (BarcodeDetector) quando existe, só com formatos suportados;
 // senão ZXing em JavaScript. Foto do código e digitação manual de reserva.
 let stream=null, scanTimer=null, zxingControls=null;
-const SCAN_FORMATS=["ean_13","ean_8","upc_a","upc_e","code_128"];
+const SCAN_FORMATS=["ean_13","ean_8","upc_a","upc_e","code_128","qr_code","data_matrix"];
 function zxingReader(){
   if(!window.ZXing) return null;
   const hints=new Map();
   hints.set(ZXing.DecodeHintType.POSSIBLE_FORMATS,[
     ZXing.BarcodeFormat.EAN_13,ZXing.BarcodeFormat.EAN_8,
-    ZXing.BarcodeFormat.UPC_A,ZXing.BarcodeFormat.UPC_E,ZXing.BarcodeFormat.CODE_128]);
+    ZXing.BarcodeFormat.UPC_A,ZXing.BarcodeFormat.UPC_E,ZXing.BarcodeFormat.CODE_128,ZXing.BarcodeFormat.QR_CODE,ZXing.BarcodeFormat.DATA_MATRIX]);
   hints.set(ZXing.DecodeHintType.TRY_HARDER,true);
   return new ZXing.BrowserMultiFormatReader(hints);
 }
@@ -346,9 +353,96 @@ async function bitmapVariantUrl(bitmap,rotateDeg,cropRatio){
     return blob?URL.createObjectURL(blob):null;
   }catch{ return null; }
 }
-function scanFinish(code){
+let scannedExpiry="";
+let photoInitial=null;
+function parseScannedContent(raw){
+  const text=String(raw).trim(); let gtin="",expiry="";
+  const yymmdd=v=>{ const yy=+v.slice(0,2),mm=+v.slice(2,4); let dd=+v.slice(4,6);
+    if(mm<1||mm>12) return ""; if(dd===0) dd=new Date(2000+yy,mm,0).getDate();
+    if(dd<1||dd>31) return "";
+    return `${2000+yy}-${String(mm).padStart(2,"0")}-${String(dd).padStart(2,"0")}`; };
+  const ai=name=>{ const a=text.match(new RegExp("\\("+name+"\\)([0-9A-Za-z]+)"));
+    if(a) return a[1]; const b=text.match(new RegExp("/"+name+"/([0-9A-Za-z]+)"));
+    return b?b[1]:""; };
+  gtin=ai("01"); const expAi=ai("17")||ai("15");
+  if(/^\d{6}$/.test(expAi)) expiry=yymmdd(expAi);
+  if(!gtin){ const gs1=text.replace(/[\s\u001d]/g,"").match(/^01(\d{14})(?:17(\d{6})|15(\d{6}))?/);
+    if(gs1){ gtin=gs1[1]; const e=gs1[2]||gs1[3]||""; if(e&&!expiry) expiry=yymmdd(e); } }
+  if(!expiry){ const br=text.match(/(?:val|validade|venc)[^0-9]{0,12}(\d{2})\/(\d{2})\/(\d{4})/i);
+    if(br) expiry=`${br[3]}-${br[2]}-${br[1]}`; }
+  let code=gtin.replace(/\D/g,"");
+  if(!code){ const d=text.match(/\d{8,14}/); code=d?d[0]:text.replace(/\D/g,""); }
+  if(code.length===14&&code.startsWith("0")) code=code.slice(1);
+  return {code,expiry};
+}
+async function ocrPhoto(file){
+  // 1) OCR do aparelho (TextDetector), quando existir.
+  try{
+    if("TextDetector" in window){
+      const bitmap=await createImageBitmap(file);
+      const texts=await new TextDetector().detect(bitmap);
+      const joined=texts.map(t=>t.rawValue).join("\n");
+      if(joined.trim()) return joined;
+    }
+  }catch{}
+  // 2) Tesseract.js sob demanda (baixa uma vez e fica em cache).
+  await new Promise((resolve,reject)=>{
+    if(window.Tesseract) return resolve();
+    const sc=document.createElement("script");
+    sc.src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js";
+    sc.onload=resolve; sc.onerror=reject; document.head.appendChild(sc);
+  });
+  const {data}=await Tesseract.recognize(file,"por");
+  return data.text||"";
+}
+function parseShelfText(text){
+  const lines=text.split(/\n+/).map(l=>l.trim()).filter(Boolean);
+  let price=null,expiry="",aisle="",size="";
+  const priceMatch=text.match(/R\$\s*(\d{1,4}[.,]\d{2})/i)||text.match(/\b(\d{1,4},\d{2})\b/);
+  if(priceMatch) price=parseDec(priceMatch[1]);
+  const dateMatch=text.match(/(?:val|validade|venc)[^0-9]{0,12}(\d{2})\/(\d{2})\/(\d{4})/i)
+    ||text.match(/\b(\d{2})\/(\d{2})\/(20\d{2})\b/);
+  if(dateMatch) expiry=`${dateMatch[3]}-${dateMatch[2]}-${dateMatch[1]}`;
+  const aisleMatch=text.match(/corredor\s*([0-9]+[a-z]?)/i);
+  if(aisleMatch) aisle="Corredor "+aisleMatch[1];
+  const sizeMatch=text.match(/\b(\d+(?:[.,]\d+)?\s*(?:kg|g|ml|l))\b/i);
+  if(sizeMatch) size=sizeMatch[1].replace(/\s+/g," ");
+  const name=lines
+    .filter(l=>l.length>=4&&!/R\$|corredor|validade|venc/i.test(l)&&!/^\d+[.,\d\s]*$/.test(l))
+    .sort((a,b)=>b.length-a.length)[0]||"";
+  return {name:name.slice(0,80),brand:"",size,price,aisle,expiry};
+}
+async function registerByPhoto(file){
+  closeScanner(); photoInitial=null; scannedExpiry="";
+  showConfirm("",null,true);
+  let code="";
+  try{
+    const bitmap=await createImageBitmap(file);
+    const detector=await nativeDetector();
+    if(detector){ const codes=await detector.detect(bitmap);
+      if(codes[0]){ const parsed=parseScannedContent(codes[0].rawValue);
+        code=parsed.code; scannedExpiry=parsed.expiry; } }
+    if(!code){ const reader=zxingReader();
+      if(reader){ const url=await bitmapVariantUrl(bitmap,0,1);
+        if(url){ try{ const r=await reader.decodeFromImageUrl(url);
+          const parsed=parseScannedContent(r.getText());
+          code=parsed.code; scannedExpiry=scannedExpiry||parsed.expiry;
+        }catch{} finally{ URL.revokeObjectURL(url); } } } }
+  }catch{}
+  try{
+    const text=await ocrPhoto(file);
+    const parsed=parseShelfText(text);
+    photoInitial={name:parsed.name,brand:"",size:parsed.size,price:parsed.price,aisle:parsed.aisle};
+    if(!scannedExpiry&&parsed.expiry) scannedExpiry=parsed.expiry;
+  }catch{
+    photoInitial={name:"",brand:"",size:"",price:null,aisle:""};
+  }
+  if(code) lookupCode(code); else showConfirm("",null,false);
+}
+function scanFinish(raw){
   try{ navigator.vibrate&&navigator.vibrate(120); }catch{}
-  closeScanner(); lookupCode(code);
+  const parsed=parseScannedContent(raw); scannedExpiry=parsed.expiry; photoInitial=null;
+  closeScanner(); lookupCode(parsed.code);
 }
 async function openScanner(){
   const modal=document.getElementById("scanner"), err=document.getElementById("scanError"),
@@ -400,8 +494,11 @@ function closeScanner(){ document.getElementById("scanner").style.display="none"
   if(stream) stream.getTracks().forEach(t=>t.stop()); stream=null; }
 document.getElementById("scanClose").onclick=closeScanner;
 document.getElementById("manualForm").onsubmit=e=>{ e.preventDefault();
-  const code=document.getElementById("manualCode").value.replace(/\D/g,"");
-  if(code.length>=6) scanFinish(code); };
+  const raw=document.getElementById("manualCode").value.trim();
+  if(raw.replace(/\D/g,"").length>=6) scanFinish(raw); };
+document.getElementById("photoRegister").onchange=e=>{
+  const file=e.target.files&&e.target.files[0]; e.target.value="";
+  if(file) registerByPhoto(file); };
 document.getElementById("scanGallery").onchange=e=>{ document.getElementById("scanPhoto").onchange(e); };
 document.getElementById("scanPhoto").onchange=async e=>{
   const file=e.target.files&&e.target.files[0]; e.target.value=""; if(!file) return;
@@ -434,12 +531,13 @@ async function lookupCode(code){
   showConfirm(code,null,true);
   let result={found:false,name:"",brand:"",size:"",imageUrl:null,error:null};
   try{
-    const res=await fetch(`https://world.openfoodfacts.org/api/v2/product/${code}.json?fields=code,product_name,product_name_pt,brands,quantity,image_front_small_url,image_front_url`);
+    const res=await fetch(`https://world.openfoodfacts.org/api/v2/product/${code}.json?fields=code,product_name,product_name_pt,generic_name_pt,generic_name,brands,quantity,product_quantity,product_quantity_unit,image_front_small_url,image_front_url,image_url`);
     const data=await res.json();
     if(data.status===1&&data.product){ const p=data.product;
-      result={found:true,name:(p.product_name_pt||p.product_name||"").trim(),
-        brand:(p.brands||"").split(",")[0].trim(),size:(p.quantity||"").trim(),
-        imageUrl:p.image_front_small_url||p.image_front_url||null,error:null};
+      result={found:true,name:(p.product_name_pt||p.product_name||p.generic_name_pt||p.generic_name||"").trim(),
+        brand:(p.brands||"").split(",")[0].trim(),
+        size:(p.quantity||(p.product_quantity?`${p.product_quantity} ${p.product_quantity_unit||""}`.trim():"")).trim(),
+        imageUrl:p.image_front_small_url||p.image_front_url||p.image_url||null,error:null};
     }
   }catch{ result.error="Sem conexão com a base pública. Preencha manualmente."; }
   showConfirm(code,result,false);
@@ -448,7 +546,7 @@ async function lookupCode(code){
 function showConfirm(code,lookup,loading){
   const modal=document.getElementById("confirm"), inner=document.getElementById("confirmInner");
   let existing=null;
-  if(!scanTarget) for(const c of state.categories){ const i=c.items.find(i=>i.barcode&&i.barcode===code);
+  if(code&&!scanTarget) for(const c of state.categories){ const i=c.items.find(i=>i.barcode&&i.barcode===code);
     if(i){ existing={catId:c.id,item:i}; break; } }
   const target=scanTarget?findItem(scanTarget.catId,scanTarget.itemId):null;
   modal.style.display="block";
@@ -468,15 +566,16 @@ function showConfirm(code,lookup,loading){
         ${!target&&existing?`<div>Já está na lista: <b>${esc(existing.item.name)}</b></div>`:""}
       </div></div>
     <form id="confirmForm" style="margin-top:16px"><div class="grid">
-      <label class="full"><span>Nome do produto</span><input name="name" value="${esc(lookup?lookup.name:"")}" placeholder="Ex.: Refrigerante 2L"></label>
-      <label><span>Marca</span><input name="brand" value="${esc(lookup?lookup.brand:"")}" placeholder="Marca"></label>
-      <label><span>Quantidade / tamanho</span><input name="size" value="${esc(lookup?lookup.size:"")}" placeholder="Ex.: 2L, 500g"></label>
-      <label><span>Preço da prateleira (R$)</span><input name="price" inputmode="decimal" placeholder="0,00"></label>
-      <label><span>Validade</span><input name="expiry" type="date"></label>
+      <label class="full"><span>Nome do produto</span><input name="name" value="${esc(lookup&&lookup.name?lookup.name:(photoInitial?photoInitial.name:""))}" placeholder="Ex.: Refrigerante 2L"></label>
+      <label><span>Marca</span><input name="brand" value="${esc(lookup&&lookup.brand?lookup.brand:(photoInitial?photoInitial.brand:""))}" placeholder="Marca"></label>
+      <label><span>Quantidade / tamanho</span><input name="size" value="${esc(lookup&&lookup.size?lookup.size:(photoInitial?photoInitial.size:""))}" placeholder="Ex.: 2L, 500g"></label>
+      <label><span>Preço da prateleira (R$)</span><input name="price" inputmode="decimal" placeholder="0,00" value="${photoInitial&&photoInitial.price!=null?decText(photoInitial.price,2):""}"></label>
+      <label><span>Validade</span><input name="expiry" type="date" value="${esc(scannedExpiry)}"></label>
+      <label><span>Corredor / localização</span><input name="aisle" value="${esc(photoInitial?photoInitial.aisle:"")}" placeholder="Ex.: Corredor 3"></label>
       <label><span>Quantidade</span><input name="qty" type="number" min="1" value="1"></label>
       ${target?"":`<label><span>Categoria</span><select name="category">${state.categories.map(c=>`<option value="${c.id}">${esc(c.name)}</option>`).join("")}</select></label>`}
     </div>
-    <p class="dim" style="font-size:14px">Preço e validade não vêm do código de barras: confira na prateleira e na embalagem.</p>
+    <p class="dim" style="font-size:14px">${scannedExpiry?"Validade lida do QR Code — confira na embalagem. ":""}Preço não vem do código; validade só vem quando está no QR Code (GS1). Confira na prateleira e na embalagem.</p>
     <p id="confirmError" class="danger" style="display:none"></p>
     <div style="display:flex;flex-direction:column;gap:8px;margin-top:16px">
       ${(target||existing)?`<button class="btn primary" type="submit" name="mode" value="existing" style="height:56px">
@@ -494,7 +593,8 @@ function showConfirm(code,lookup,loading){
       const brand=String(fd.get("brand")||"").trim(); if(brand) i.brand=brand;
       const size=String(fd.get("size")||"").trim(); if(size){ i.size=size; const parsed=parseSizeText(size);
         if(parsed){ i.measureType=parsed.measureType; i.packageSize=parsed.packageSize; } }
-      i.barcode=code; const expiry=String(fd.get("expiry")||""); if(expiry) i.expiry=expiry;
+      if(code) i.barcode=code; const aisle=String(fd.get("aisle")||"").trim(); if(aisle) i.aisle=aisle;
+      const expiry=String(fd.get("expiry")||""); if(expiry) i.expiry=expiry;
       const price=parseDec(fd.get("price")); if(price!=null){ i.pricing="unit"; i.unitPrice=price;
         i.pricePerBase=computePerBase(i.measureType,i.packageSize,price); }
       i.qty=Math.max(1,Number(fd.get("qty"))||1);
@@ -537,7 +637,7 @@ function openDetail(catId,itemId){
       rows.push([`Preço por ${baseLabel(item.measureType)}`,money(item.pricePerBase)],
         [item.measureType==="g"||item.measureType==="kg"?"Preço por grama":"Preço por ml","R$ "+decText(item.pricePerBase/1000,4)]);
   }
-  rows.push(["Código de barras",item.barcode||"—"],["Validade",exp?exp.text:"—"],
+  rows.push(["Código de barras",item.barcode||"—"],["Corredor / localização",item.aisle||"—"],["Validade",exp?exp.text:"—"],
     ["Situação",item.checked?"No carrinho ✓":"Ainda falta pegar"]);
   const modal=document.getElementById("detail");
   document.getElementById("detailInner").innerHTML=`
