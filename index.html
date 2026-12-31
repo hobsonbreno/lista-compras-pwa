@@ -437,6 +437,33 @@ function parseShelfText(text){
     .replace(/\s+/g," ").trim();
   return {name:name.slice(0,80),brand:"",size,price,aisle,expiry};
 }
+
+function parseSpokenText(raw){
+  const text=" "+raw.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"")+" ";
+  let price=null,expiry="",aisle="";
+  const digitPrice=text.match(/(\d{1,4})[.,](\d{2})/);
+  if(digitPrice) price=Number(digitPrice[1]+"."+digitPrice[2]);
+  if(price===null){
+    const units={zero:0,um:1,uma:1,dois:2,duas:2,tres:3,quatro:4,cinco:5,seis:6,sete:7,oito:8,nove:9,
+      dez:10,onze:11,doze:12,treze:13,catorze:14,quatorze:14,quinze:15,dezesseis:16,dezessete:17,dezoito:18,dezenove:19,
+      vinte:20,trinta:30,quarenta:40,cinquenta:50,sessenta:60,setenta:70,oitenta:80,noventa:90,cem:100,cento:100};
+    const numWords=str=>{ let total=0,found=false;
+      for(const w of str.split(/\s+/)){ if(w in units){ total+=units[w]; found=true; } }
+      return found?total:null; };
+    const spoken=text.match(/([a-z ]+?)\s+reais?(?:\s+e\s+([a-z ]+?)(?:\s+centavos?)?)?(?=\s*(?:,|validade|venc|corredor|$))/);
+    if(spoken){ const reais=numWords(spoken[1]); const cents=spoken[2]?numWords(spoken[2]):0;
+      if(reais!==null) price=reais+(cents||0)/100; }
+  }
+  const dateMatch=text.match(/(?:validade|venc\w*)[^0-9]{0,12}(\d{1,2})[\/.](\d{1,2})(?:[\/.](\d{2,4}))?/);
+  if(dateMatch){ const yy=dateMatch[3]?(dateMatch[3].length===2?"20"+dateMatch[3]:dateMatch[3]):String(new Date().getFullYear());
+    expiry=`${yy}-${dateMatch[2].padStart(2,"0")}-${dateMatch[1].padStart(2,"0")}`; }
+  const aisleMatch=text.match(/corredor\s*([0-9]+[a-z]?)/);
+  if(aisleMatch) aisle="Corredor "+aisleMatch[1];
+  let name=raw.split(/,|\bpreço\b|\bpreco\b|\bvalidade\b|\bcorredor\b/i)[0].trim();
+  name=name.replace(/\b\d{1,4}[.,]\d{2}\b.*$/,"").replace(/\s+\d+$/,"").trim();
+  if(/^(reais?|centavos?)$/i.test(name)) name="";
+  return {name:name.slice(0,80),price,expiry,aisle};
+}
 async function registerByPhoto(file){
   closeScanner(); photoInitial=null; scannedExpiry="";
   showConfirm("",null,true);
@@ -590,6 +617,11 @@ function showConfirm(code,lookup,loading){
         ${target?`<div>Vai atualizar: <b>${esc(target.name)}</b></div>`:""}
         ${!target&&existing?`<div>Já está na lista: <b>${esc(existing.item.name)}</b></div>`:""}
       </div></div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:16px">
+      <div class="btn" style="position:relative;display:flex;align-items:center;justify-content:center;background:#fcd34d;color:#000">📷 Foto preenche<input type="file" accept="image/*" capture="environment" id="confirmPhotoFill" aria-label="Tirar foto do produto para preencher automaticamente" style="position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer"></div>
+      <button class="btn" id="confirmVoiceFill" type="button" aria-label="Falar os dados do produto para preencher" style="background:var(--alt)">🎤 Falar e preencher</button>
+    </div>
+    <p id="fillNote" role="status" style="display:none;background:var(--surface);border-radius:12px;padding:10px 12px;font-size:14px"></p>
     <form id="confirmForm" style="margin-top:16px"><div class="grid">
       <label class="full"><span>Nome do produto</span><input name="name" value="${esc(lookup&&lookup.name?lookup.name:(photoInitial?photoInitial.name:""))}" placeholder="Ex.: Refrigerante 2L"></label>
       <label><span>Marca</span><input name="brand" value="${esc(lookup&&lookup.brand?lookup.brand:(photoInitial?photoInitial.brand:""))}" placeholder="Marca"></label>
@@ -608,6 +640,47 @@ function showConfirm(code,lookup,loading){
       ${target?"":`<button class="btn ${existing?"":"primary"}" type="submit" name="mode" value="new" style="height:56px">Adicionar e marcar pego</button>`}
     </div></form>`;
   document.getElementById("confirmClose").onclick=()=>{ modal.style.display="none"; scanTarget=null; };
+  const fillNote=document.getElementById("fillNote");
+  const showFillNote=t=>{ fillNote.textContent=t; fillNote.style.display="block"; };
+  const setField=(name,value)=>{ const el=document.querySelector(`#confirmForm [name="${name}"]`);
+    if(el&&value!==null&&value!=="") el.value=value; };
+  document.getElementById("confirmPhotoFill").onchange=async e=>{
+    const file=e.target.files&&e.target.files[0]; e.target.value=""; if(!file) return;
+    showFillNote("Lendo a foto e preenchendo…");
+    const photoUrl=await compressPhoto(file).catch(()=>null);
+    if(photoUrl){ photoInitial={...(photoInitial||{name:"",brand:"",size:"",price:null,aisle:""}),imageUrl:photoUrl};
+      const img=inner.querySelector("img"); if(img) img.src=photoUrl; }
+    try{
+      const parsed=parseShelfText(await ocrPhoto(file));
+      setField("name",parsed.name); setField("size",parsed.size);
+      if(parsed.price!=null) setField("price",decText(parsed.price,2));
+      if(parsed.expiry) setField("expiry",parsed.expiry);
+      setField("aisle",parsed.aisle);
+      showFillNote(parsed.name||parsed.price!=null
+        ?"Preenchido pela foto — confira e corrija se precisar."
+        :"Foto associada, mas não li nome/preço/validade nela. Complete abaixo ou fale os dados.");
+    }catch{ showFillNote("Foto associada, mas a leitura falhou. Complete abaixo ou fale os dados."); }
+  };
+  document.getElementById("confirmVoiceFill").onclick=()=>{
+    const Rec=window.SpeechRecognition||window.webkitSpeechRecognition;
+    if(!Rec){ showFillNote("Este navegador não libera o microfone para falar. Use a foto ou digite."); return; }
+    try{
+      const rec=new Rec(); rec.lang="pt-BR"; rec.interimResults=false;
+      showFillNote("Ouvindo… fale nome, preço e validade. Ex.: “pão de hambúrguer, cinco reais e oitenta e nove”.");
+      rec.onresult=ev=>{
+        const text=(ev.results[0]&&ev.results[0][0]&&ev.results[0][0].transcript)||"";
+        if(!text){ showFillNote("Não ouvi nada. Tente falar de novo."); return; }
+        const parsed=parseSpokenText(text);
+        setField("name",parsed.name);
+        if(parsed.price!=null) setField("price",decText(parsed.price,2));
+        if(parsed.expiry) setField("expiry",parsed.expiry);
+        setField("aisle",parsed.aisle);
+        showFillNote(`Você falou: “${text}”. Confira e corrija se precisar.`);
+      };
+      rec.onerror=()=>showFillNote("Microfone bloqueado ou sem áudio. Use a foto ou digite.");
+      rec.start();
+    }catch{ showFillNote("Microfone bloqueado. Use a foto ou digite."); }
+  };
   document.getElementById("confirmForm").onsubmit=e=>{
     e.preventDefault();
     const fd=new FormData(e.target), mode=e.submitter?e.submitter.value:"new";
