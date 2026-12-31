@@ -99,6 +99,7 @@
 <div class="modal" id="compare"><div class="inner" id="compareInner"></div></div>
 <div class="modal" id="prices"><div class="inner" id="pricesInner"></div></div>
 <div class="modal" id="receipt"><div class="inner" id="receiptInner"></div></div>
+<div class="modal" id="identify"><div class="inner" id="identifyInner"></div></div>
 
 <script src="https://cdn.jsdelivr.net/npm/@zxing/library@0.21.3/umd/index.min.js"></script>
 <script>
@@ -621,20 +622,20 @@ document.getElementById("scanBtn").onclick=()=>{ scanTarget=null; openScanner();
 // senão ZXing em JavaScript. Foto do código e digitação manual de reserva.
 let stream=null, scanTimer=null, zxingControls=null;
 const SCAN_FORMATS=["ean_13","ean_8","upc_a","upc_e","code_128","qr_code","data_matrix"];
-function zxingReader(){
+function zxingReader(qrOnly){
   if(!window.ZXing) return null;
   const hints=new Map();
-  hints.set(ZXing.DecodeHintType.POSSIBLE_FORMATS,[
+  hints.set(ZXing.DecodeHintType.POSSIBLE_FORMATS,qrOnly?[ZXing.BarcodeFormat.QR_CODE]:[
     ZXing.BarcodeFormat.EAN_13,ZXing.BarcodeFormat.EAN_8,
     ZXing.BarcodeFormat.UPC_A,ZXing.BarcodeFormat.UPC_E,ZXing.BarcodeFormat.CODE_128,ZXing.BarcodeFormat.QR_CODE,ZXing.BarcodeFormat.DATA_MATRIX]);
   hints.set(ZXing.DecodeHintType.TRY_HARDER,true);
   return new ZXing.BrowserMultiFormatReader(hints);
 }
-async function nativeDetector(){
+async function nativeDetector(qrOnly){
   if(!("BarcodeDetector" in window)) return null;
   try{
     const supported=BarcodeDetector.getSupportedFormats?await BarcodeDetector.getSupportedFormats():SCAN_FORMATS;
-    const formats=SCAN_FORMATS.filter(f=>supported.includes(f));
+    const formats=(qrOnly?["qr_code"]:SCAN_FORMATS).filter(f=>supported.includes(f));
     return formats.length?new BarcodeDetector({formats}):null;
   }catch{ return null; }
 }
@@ -914,7 +915,7 @@ async function registerByPhoto(file){
   let code="";
   try{
     const bitmap=await createImageBitmap(file);
-    const detector=await nativeDetector();
+    const detector=await nativeDetector(receiptScan);
     if(detector){ const codes=await detector.detect(bitmap);
       if(codes[0]){ const parsed=parseScannedContent(codes[0].rawValue);
         code=parsed.code; scannedExpiry=parsed.expiry; } }
@@ -958,9 +959,9 @@ async function openScanner(){
     err.style.display="block"; return;
   }
   const attempts=[
+    {video:{facingMode:{ideal:"environment"},width:{ideal:1920},height:{ideal:1080}},audio:false},
     {video:{facingMode:"environment"},audio:false},
-    {video:true,audio:false},
-    {video:{facingMode:{ideal:"environment"},width:{ideal:1920},height:{ideal:1080}},audio:false}];
+    {video:true,audio:false}];
   let lastError=null;
   for(const c of attempts){ try{ stream=await navigator.mediaDevices.getUserMedia(c); break; }catch(e){ lastError=e; } }
   if(!stream){
@@ -971,16 +972,24 @@ async function openScanner(){
       :`Não consegui abrir a câmera ao vivo neste aparelho${detail}. Use o botão “Tirar foto do código” — ele abre a câmera do aparelho e lê o código da foto.`;
     err.style.display="block"; return;
   }
+  const track=stream.getVideoTracks()[0];
+  try{
+    const caps=track&&track.getCapabilities?track.getCapabilities():null;
+    if(track&&caps&&caps.focusMode&&caps.focusMode.includes("continuous"))
+      await track.applyConstraints({advanced:[{focusMode:"continuous"}]});
+  }catch{}
   const video=document.getElementById("video"); video.muted=true; video.setAttribute("playsinline","true"); video.srcObject=stream;
   try{ await video.play(); }catch{}
-  status.textContent="Procurando o código… aproxime, segure firme e deixe o código dentro da moldura.";
-  const detector=await nativeDetector();
+  status.textContent=receiptScan
+    ?"Aponte para o QR Code da nota fiscal: aproxime bem, segure firme, deixe o QR grande dentro da moldura e evite reflexo. Se não ler, use a foto do QR Code abaixo."
+    :"Procurando o código… aproxime, segure firme e deixe o código dentro da moldura.";
+  const detector=await nativeDetector(receiptScan);
   if(detector){
     scanTimer=setInterval(async()=>{ if(video.readyState<2) return;
-      try{ const codes=await detector.detect(video); if(codes[0]) scanFinish(codes[0].rawValue); }catch{} },200);
+      try{ const codes=await detector.detect(video); if(codes[0]) scanFinish(codes[0].rawValue); }catch{} },receiptScan?120:200);
     return;
   }
-  const reader=zxingReader();
+  const reader=zxingReader(receiptScan);
   if(reader){
     try{
       zxingControls=await reader.decodeFromStream(stream,video,result=>{
@@ -1434,6 +1443,118 @@ function openDetail(catId,itemId){
     const file=e.target.files&&e.target.files[0]; if(!file) return;
     const url=await compressPhoto(file); if(url){ item.imageUrl=url; save(); render(); openDetail(catId,itemId); } };
 }
+// Identificar loja dos itens sem loja: localização, CNPJ ou nota fiscal.
+function cnpjDigits(raw){ return String(raw||"").replace(/\D/g,"").slice(0,14); }
+function formatCnpj(d){ return d.replace(/^(\d{2})(\d)/,"$1.$2").replace(/^(\d{2}\.\d{3})(\d)/,"$1.$2")
+  .replace(/^(\d{2}\.\d{3}\.\d{3})(\d)/,"$1/$2").replace(/^(\d{2}\.\d{3}\.\d{3}\/\d{4})(\d)/,"$1-$2"); }
+function cnpjValid(d){
+  if(!/^\d{14}$/.test(d)||/^(\d)\1{13}$/.test(d)) return false;
+  const check=len=>{ let sum=0,weight=len-7;
+    for(let i=0;i<len;i++){ sum+=Number(d[i])*weight; weight=weight===2?9:weight-1; }
+    const rest=sum%11; return (rest<2?0:11-rest)===Number(d[len]); };
+  return check(12)&&check(13);
+}
+let identifyName="", identifyMsg="", identifyCoords=null, identifyCnpj="";
+function applyStoreToMissing(name,coords){
+  for(const c of state.categories) for(const i of c.items)
+    if(i.checked&&!(i.store||"").trim()){ i.store=name; recordPrice(i,name); }
+  state.currentStore=name;
+  if(!state.stores.some(x=>normalizeKeyText(x)===normalizeKeyText(name))) state.stores=[...state.stores,name].slice(-50);
+  if(coords) state.storeLocations=[...(state.storeLocations||[]).filter(l=>normalizeKeyText(l.store)!==normalizeKeyText(name)),
+    {store:name,lat:coords.lat,lon:coords.lon}].slice(-50);
+  save(); render();
+  document.getElementById("identify").style.display="none";
+  openSummary();
+}
+function openIdentify(){
+  const missing=state.categories.flatMap(c=>c.items).filter(i=>i.checked&&!(i.store||"").trim()).length;
+  const digits=cnpjDigits(identifyCnpj);
+  document.getElementById("identifyInner").innerHTML=`
+    <div style="display:flex;justify-content:space-between;align-items:center">
+      <h2 style="margin:8px 0">Identificar a loja</h2>
+      <button class="iconbtn" id="identifyClose" type="button" aria-label="Fechar identificar loja" style="background:var(--alt)">✕</button></div>
+    <p class="dim">${missing} ${missing===1?"item pego está":"itens pegos estão"} sem loja informada. Identifique a loja de um destes jeitos que eu atualizo a origem deles e o subtotal por loja.</p>
+    <div style="display:grid;gap:12px">
+      <button class="btn primary" id="identifyGeo" type="button" style="min-height:56px;font-size:18px">📍 Pegar loja pela minha localização</button>
+      <div style="background:var(--surface);border-radius:24px;padding:16px;border:1px solid var(--border)">
+        <label><span>Ou digite o CNPJ da loja (está na nota/placa)</span>
+          <input id="identifyCnpj" inputmode="numeric" autocomplete="off" aria-label="CNPJ da loja"
+            placeholder="00.000.000/0001-00" value="${esc(formatCnpj(digits))}" style="font-size:18px;font-weight:600"></label>
+        ${digits?`<p style="font-size:14px;font-weight:700;color:${cnpjValid(digits)?"var(--ok)":"var(--warn)"}">${cnpjValid(digits)?"✓ CNPJ válido.":digits.length<14?"Faltam "+(14-digits.length)+" dígitos.":"Dígito verificador não confere."}</p>`:""}
+        <button class="btn" id="identifyCnpjBtn" type="button" ${digits.length!==14?"disabled style=\"opacity:.5\"":""}
+          style="background:var(--alt);width:100%;font-weight:800">Buscar loja pelo CNPJ</button>
+      </div>
+      <button class="btn" id="identifyReceipt" type="button" style="background:var(--alt);min-height:56px;font-size:18px;font-weight:800">🧾 Puxar da nota fiscal (QR/chave) e conferir</button>
+      <p class="dim" style="font-size:14px;margin:0">No Confere, ao trazer a nota eu pego a loja dela, atualizo os itens sem loja e já comparo com o que você planejou.</p>
+      <div style="background:var(--surface);border-radius:24px;padding:16px;border:1px solid var(--border)">
+        <label><span>Nome da loja (confira/edite)</span>
+          <input id="identifyName" placeholder="Ex.: Assaí, mercantil do bairro…" value="${esc(identifyName)}" style="font-size:18px;font-weight:600"></label>
+        ${identifyMsg?`<p style="font-size:14px;font-weight:600" aria-live="polite">${esc(identifyMsg)}</p>`:""}
+        <button class="btn primary" id="identifyApply" type="button" ${identifyName.trim()?"":"disabled style=\"opacity:.4\""}
+          style="width:100%;min-height:56px;font-size:18px">Usar esta loja nos itens sem loja</button>
+        ${state.stores.length?`<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">${state.stores.map(st=>
+          `<button class="pill" data-identify-store="${esc(st)}" type="button">${esc(st)}</button>`).join("")}</div>`:""}
+      </div>
+    </div>`;
+  document.getElementById("identify").style.display="block";
+  document.getElementById("identifyClose").onclick=()=>document.getElementById("identify").style.display="none";
+  document.getElementById("identifyReceipt").onclick=()=>{
+    document.getElementById("identify").style.display="none"; openReceipt(); };
+  const nameEl=document.getElementById("identifyName");
+  nameEl.oninput=()=>{ identifyName=nameEl.value;
+    document.getElementById("identifyApply").disabled=!identifyName.trim(); };
+  document.getElementById("identifyApply").onclick=()=>{
+    if(identifyName.trim()) applyStoreToMissing(identifyName.trim(),identifyCoords); };
+  document.querySelectorAll("[data-identify-store]").forEach(el=>el.onclick=()=>{
+    identifyName=el.dataset.identifyStore; openIdentify(); });
+  const cnpjEl=document.getElementById("identifyCnpj");
+  cnpjEl.oninput=()=>{ identifyCnpj=cnpjEl.value; const d=cnpjDigits(identifyCnpj);
+    cnpjEl.value=formatCnpj(d);
+    document.getElementById("identifyCnpjBtn").disabled=d.length!==14; };
+  document.getElementById("identifyCnpjBtn").onclick=async()=>{
+    const d=cnpjDigits(identifyCnpj);
+    if(!cnpjValid(d)){ identifyMsg="CNPJ inválido: confira os 14 dígitos da nota/placa da loja."; openIdentify(); return; }
+    identifyMsg="Consultando o CNPJ na base pública…"; openIdentify();
+    try{
+      const res=await fetch("https://brasilapi.com.br/api/cnpj/v1/"+d);
+      if(!res.ok) throw new Error("nf");
+      const data=await res.json();
+      const found=(data.nome_fantasia||data.razao_social||"").trim();
+      if(!found) throw new Error("empty");
+      identifyName=found;
+      identifyMsg="✓ CNPJ encontrado: "+found+(data.municipio?" · "+data.municipio+"/"+(data.uf||""):"")+(data.bairro?" · "+data.bairro:"")+". Confira e confirme.";
+    }catch{ identifyMsg="Não encontrei esse CNPJ na base pública agora. Confira os dígitos ou digite o nome da loja."; }
+    openIdentify();
+  };
+  document.getElementById("identifyGeo").onclick=()=>{
+    if(!("geolocation" in navigator)){ identifyMsg="Este aparelho/navegador não tem geolocalização."; openIdentify(); return; }
+    identifyMsg="Pedindo sua localização…"; openIdentify();
+    navigator.geolocation.getCurrentPosition(async pos=>{
+      const lat=pos.coords.latitude, lon=pos.coords.longitude;
+      identifyCoords={lat,lon};
+      const known=(state.storeLocations||[]).map(l=>({...l,dist:distanceMeters(lat,lon,l.lat,l.lon)}))
+        .filter(l=>l.dist<=300).sort((a,b)=>a.dist-b.dist)[0];
+      if(known){ identifyName=known.store;
+        identifyMsg="📍 Loja conhecida a "+Math.round(known.dist)+" m: confira e confirme."; openIdentify(); return; }
+      try{
+        const res=await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lon}&zoom=18&accept-language=pt-BR`);
+        const data=await res.json(); const addr=data.address||{};
+        const suggestion=(data.name||"").trim()||[addr.shop,addr.amenity].filter(Boolean).join(" ").trim()
+          ||[addr.road,addr.suburb||addr.neighbourhood].filter(Boolean).join(", ");
+        if(suggestion){ identifyName=(state.stores||[]).find(st=>sameStore(st,suggestion))||suggestion;
+          identifyMsg="📍 Sugestão pela localização: confira, edite se precisar e confirme."; }
+        else identifyMsg="📍 Localização obtida, mas não identifiquei o nome. Digite a loja que eu guardo este local.";
+      }catch{ identifyMsg="📍 Localização obtida. Digite o nome da loja que eu guardo este local."; }
+      openIdentify();
+    },err=>{
+      identifyMsg=err.code===err.PERMISSION_DENIED
+        ?"Permissão de localização negada. Use o CNPJ, a nota fiscal ou digite o nome."
+        :"Não consegui obter sua localização agora.";
+      openIdentify();
+    },{enableHighAccuracy:true,timeout:15000,maximumAge:60000});
+  };
+}
+
 function openSummary(){
   const picked=[],missing=[];
   for(const c of state.categories) for(const i of c.items) (i.checked?picked:missing).push({c,i});
@@ -1479,7 +1600,11 @@ function openSummary(){
           const cur=byStore.get(store)||{count:0,total:0}; cur.count++; cur.total+=subtotal(i); byStore.set(store,cur); }
         return byStore.size?`<div style="border-top:1px solid var(--border);margin-top:8px;padding-top:8px">
           <p class="dim" style="font-size:14px;font-weight:700;margin:0">Por loja / origem</p>
-          ${[...byStore.entries()].map(([store,v])=>`<div style="display:flex;justify-content:space-between">
+          ${[...byStore.entries()].map(([store,v])=>store==="Sem loja informada"
+            ?`<button type="button" id="identifyStoreBtn" aria-label="Identificar loja dos itens sem loja informada"
+                style="display:flex;justify-content:space-between;gap:8px;width:100%;background:var(--warnbg);color:var(--warn);border:0;border-radius:12px;padding:8px 12px;font-weight:700;text-align:left">
+                <span>🏪 Sem loja informada (${v.count} ${v.count===1?"item":"itens"}) — toque para identificar 📍</span><b>${money(v.total)}</b></button>`
+            :`<div style="display:flex;justify-content:space-between">
             <span>🏪 ${esc(store)} (${v.count} ${v.count===1?"item":"itens"})</span><b>${money(v.total)}</b></div>`).join("")}
         </div>`:""; })()}
       ${diff!=null?`<p style="text-align:right;font-weight:600">Caixa ${money(state.checkoutValue)} · ${Math.abs(diff)<0.005?"bateu certinho ✓":diff>0?money(diff)+" a mais":money(-diff)+" a menos"}</p>`:""}
@@ -1494,6 +1619,8 @@ function openSummary(){
       <ul>${missing.map(missingLine).join("")}</ul>`:""}`;
   document.getElementById("summary").style.display="block";
   document.getElementById("summaryClose").onclick=()=>document.getElementById("summary").style.display="none";
+  const identifyBtn=document.getElementById("identifyStoreBtn");
+  if(identifyBtn) identifyBtn.onclick=()=>{ document.getElementById("summary").style.display="none"; openIdentify(); };
   const goalInput=document.getElementById("summaryGoal");
   goalInput.addEventListener("input",()=>{ state.budgetGoal=parseDec(goalInput.value); save(); });
   goalInput.addEventListener("change",()=>{ render(); openSummary(); });
@@ -1773,7 +1900,19 @@ function saveReceipt(parsed,source,accessKey){
     receiptError="Não consegui ler itens nessa nota. Tente foto mais perto, com luz, ou cole o texto da nota.";
     openReceipt(); return;
   }
-  state.receiptCheck={checkedAt:Date.now(),source,accessKey:accessKey||"",store:parsed.store||"",total:parsed.total,items:parsed.items};
+  const foundKey=extractAccessKey(parsed.accessKeyFound||"");
+  if(accessKey&&foundKey&&foundKey!==accessKey){
+    receiptError="O texto/foto trouxe a nota da chave "+formatAccessKey(foundKey)+", diferente da chave "+formatAccessKey(accessKey)+" que você informou. Não misturei as notas: confira e envie só a nota certa.";
+    receiptFallback={accessKey,officialUrl:SEFAZ_CE_URL}; openReceipt(); return;
+  }
+  state.receiptCheck={checkedAt:Date.now(),source,accessKey:accessKey||foundKey||"",store:parsed.store||"",total:parsed.total,items:parsed.items};
+  if((parsed.store||"").trim()){
+    const storeName=parsed.store.trim();
+    for(const c of state.categories) for(const i of c.items)
+      if(i.checked&&!(i.store||"").trim()){ i.store=storeName; recordPrice(i,storeName); }
+    state.currentStore=storeName;
+    if(!state.stores.some(x=>normalizeKeyText(x)===normalizeKeyText(storeName))) state.stores=[...state.stores,storeName].slice(-50);
+  }
   if((parsed.store||"").trim()){
     for(const r of parsed.items){ if(r.unitPrice==null) continue;
       const pseudo=newItem(r.name); pseudo.unitPrice=r.unitPrice;
@@ -1792,6 +1931,7 @@ async function fetchReceiptItems(url){
     const text=html.replace(/<script[\s\S]*?<\/script>/gi," ").replace(/<style[\s\S]*?<\/style>/gi," ")
       .replace(/<[^>]+>/g,"\n").replace(/&nbsp;/gi," ").replace(/&amp;/gi,"&");
     const parsed=parseReceiptText(text);
+    parsed.accessKeyFound=extractAccessKey(text);
     return parsed.items.length?parsed:null;
   }catch{ return null; }
 }
@@ -1801,10 +1941,13 @@ async function handleReceiptKey(key){
     receiptError="A chave "+formatAccessKey(key)+" não passou no dígito verificador. Confira os 44 dígitos impressos na nota e tente de novo.";
     receiptFallback=null; openReceipt(); return;
   }
-  const parsed=await fetchReceiptItems(SEFAZ_CE_URL+"?p="+key+"|2|1|1")
-    || await fetchReceiptItems(SEFAZ_CE_URL+"?chNFe="+key);
+  const parsed=await fetchReceiptItems(SEFAZ_CE_URL+"?p="+key+"|2|1|1");
+  if(parsed&&parsed.accessKeyFound&&parsed.accessKeyFound!==key){
+    receiptError="A consulta devolveu uma nota diferente da chave "+formatAccessKey(key)+", então não usei. Abra a consulta oficial, confira a chave "+formatAccessKey(key)+" com captcha e cole o texto dessa nota — ou tire foto dela.";
+    receiptFallback={accessKey:key,officialUrl:SEFAZ_CE_URL}; openReceipt(); return;
+  }
   if(parsed){ saveReceipt(parsed,"chave",key); return; }
-  receiptError="Não consegui ler os itens direto da SEFAZ-CE (a consulta pela chave pede o código captcha na página oficial). Abra a consulta oficial, cole a chave "+formatAccessKey(key)+", resolva o captcha e depois cole aqui o texto da nota — ou tire foto da nota impressa.";
+  receiptError="A SEFAZ-CE bloqueou a leitura automática desta nota exata (chave "+formatAccessKey(key)+"): a consulta pede o código captcha. Passo 2: abra a consulta oficial abaixo, cole essa chave e resolva o captcha. Passo 3: volte e cole o texto da consulta ou tire foto da nota impressa — eu comparo com sua lista do mesmo jeito.";
   receiptFallback={accessKey:key,officialUrl:SEFAZ_CE_URL};
   openReceipt();
 }
@@ -1819,8 +1962,8 @@ async function handleReceiptQr(content){
       if(parsed){ saveReceipt(parsed,"qr",key); return; }
     }
     receiptError=key
-      ? "Li o QR Code (chave "+formatAccessKey(key)+"), mas a consulta da SEFAZ não devolveu os itens aqui. Abra a consulta oficial pelo botão abaixo, ou tire foto da nota impressa / cole o texto dela para conferir."
-      : "Li o QR Code, mas a consulta da SEFAZ não devolveu os itens aqui. Abra a consulta oficial pelo botão abaixo, ou tire foto da nota impressa / cole o texto dela para conferir.";
+      ? "Li o QR Code desta nota (chave "+formatAccessKey(key)+"), mas a SEFAZ não devolveu os itens aqui (pode pedir captcha). Abra a consulta oficial pelo botão abaixo e depois cole o texto da consulta — ou tire foto da nota impressa para conferir."
+      : "Li o QR Code desta nota, mas a SEFAZ não devolveu os itens aqui (pode pedir captcha). Abra a consulta oficial pelo botão abaixo e depois cole o texto da consulta — ou tire foto da nota impressa para conferir.";
     receiptFallback={accessKey:key,officialUrl:official?content.replace(/^http:/i,"https:"):SEFAZ_CE_URL};
     openReceipt(); return;
   }
