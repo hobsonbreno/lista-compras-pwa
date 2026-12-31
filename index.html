@@ -107,7 +107,7 @@ const decText=(n,d=2)=> n==null?"":n.toFixed(d).replace(".",",");
 const subtotal=i=> i.pricing==="weight" ? (i.weightKg||0)*(i.pricePerKg||0) : i.qty*(i.unitPrice||0);
 const hasPrice=i=> i.pricing==="weight" ? (i.weightKg!=null&&i.pricePerKg!=null) : i.unitPrice!=null;
 
-function newItem(name,pricing="unit"){return{id:uid(),name,brand:"",size:"",qty:1,unitPrice:null,measureType:"unidade",packageSize:null,pricePerBase:null,pricing,weightKg:null,pricePerKg:null,barcode:"",aisle:"",expiry:"",imageUrl:null,checked:false};}
+function newItem(name,pricing="unit"){return{id:uid(),name,brand:"",size:"",qty:1,unitPrice:null,measureType:"unidade",packageSize:null,pricePerBase:null,pricing,weightKg:null,tareKg:null,pricePerKg:null,barcode:"",aisle:"",expiry:"",imageUrl:null,videoId:null,checked:false};}
 const baseLabel=t=>(t==="g"||t==="kg")?"kg":"L";
 function packageBase(type,size){ if(size==null||size<=0) return null; if(type==="g"||type==="ml") return size/1000; if(type==="kg"||type==="L") return size; return null; }
 function computePerBase(type,size,price){ const b=packageBase(type,size); return (b==null||price==null)?null:price/b; }
@@ -251,7 +251,7 @@ function editorHtml(cat,item){
         <button type="button" data-act="qty" data-d="1" data-cat="${cat.id}" data-id="${item.id}" aria-label="Aumentar quantidade">＋</button></div></div>
       ${field("Preço da embalagem (R$)",dec("unitPrice",item.unitPrice))}
     </div>`
-  :`<div class="grid">${field("Peso (kg)",dec("weightKg",item.weightKg,3))}${field("Preço por kg (R$)",dec("pricePerKg",item.pricePerKg))}
+  :`<div class="grid">${field("Peso (kg)",dec("weightKg",item.weightKg,3))}${field("Tara (kg)",dec("tareKg",item.tareKg,3))}${field("Preço por kg (R$)",dec("pricePerKg",item.pricePerKg))}
     <label><span>Preço por grama (R$)</span><input data-dec="pricePerGram" data-cat="${cat.id}" data-id="${item.id}" inputmode="decimal" value="${item.pricePerKg==null?"":decText(item.pricePerKg/1000,4)}" placeholder="0,0000" aria-label="Preço por grama"></label>
     <p class="dim" style="align-self:end">${item.weightKg!=null?"= "+decText(item.weightKg*1000,0)+" g no carrinho":"Peso × preço por kg = valor do item."}</p></div>`}
   <div class="grid" style="margin-top:12px">
@@ -430,12 +430,22 @@ function parseShelfText(text){
   if(sizeMatch) size=sizeMatch[1].replace(/\s+/g," ");
   // Nome: linha com letras e (idealmente) a gramatura, sem preço/validade.
   const candidates=lines.filter(l=>/[a-zà-ú]{3}/i.test(l)
-    &&!/R\$|corredor|validade|venc|pre[cç]o|unidade|varejo|atacado/i.test(l)
+    &&!/R\$|corredor|validade|venc|pre[cç]o|unidade|varejo|atacado|tara|peso|total/i.test(l)
     &&!/^\d+[.,\d\s]*$/.test(l));
   const name=(candidates.find(l=>/\d+\s*(kg|g|ml|l)\b/i.test(l))
     ||candidates.sort((a,b)=>b.length-a.length)[0]||"")
     .replace(/\s+/g," ").trim();
-  return {name:name.slice(0,80),brand:"",size,price,aisle,expiry};
+  // Etiqueta de balança: tara, peso, R$/kg e total.
+  const kgOf=re=>{ const m=text.match(re); return m?parseDec(m[1]):null; };
+  const tareKg=kgOf(/tara[^0-9]{0,10}(\d+[.,]\d+)\s*kg/i);
+  let weightKg=kgOf(/(?:peso(?:\s*l[ií]quido)?|líquido|liquido)[^0-9]{0,10}(\d+[.,]\d+)\s*kg/i);
+  if(weightKg===null){ const g=text.match(/(?:peso)[^0-9]{0,10}(\d+)\s*g\b/i);
+    if(g) weightKg=Number(g[1])/1000; }
+  const pricePerKg=kgOf(/(?:r\$\s*\/?\s*kg|pre[cç]o\s*(?:por|\/)\s*kg|valor\s*kg)[^0-9]{0,10}(\d+[.,]\d{2})/i)
+    ??kgOf(/(\d+[.,]\d{2})\s*(?:r\$\s*)?\/\s*kg/i);
+  const totalMatch=text.match(/(?:total|valor\s*total)[^0-9]{0,12}(\d+[.,]\d{2})/i);
+  if(totalMatch) price=parseDec(totalMatch[1]);
+  return {name:name.slice(0,80),brand:"",size,price,aisle,expiry,weightKg,tareKg,pricePerKg};
 }
 
 function parseSpokenText(raw){
@@ -466,6 +476,31 @@ function parseSpokenText(raw){
   return {name:name.slice(0,80),price,expiry,aisle};
 }
 
+
+// Vídeos gravados ficam no IndexedDB do aparelho, associados ao produto.
+function videoDb(){ return new Promise((resolve,reject)=>{
+  const req=indexedDB.open("lista-compras-videos",1);
+  req.onupgradeneeded=()=>req.result.createObjectStore("videos");
+  req.onsuccess=()=>resolve(req.result); req.onerror=()=>reject(req.error);
+});}
+async function saveVideoBlob(id,blob){
+  const db=await videoDb();
+  return new Promise((resolve,reject)=>{
+    const tx=db.transaction("videos","readwrite");
+    tx.objectStore("videos").put(blob,id);
+    tx.oncomplete=resolve; tx.onerror=()=>reject(tx.error);
+  });
+}
+async function loadVideoUrl(id){
+  try{
+    const db=await videoDb();
+    const blob=await new Promise((resolve,reject)=>{
+      const req=db.transaction("videos").objectStore("videos").get(id);
+      req.onsuccess=()=>resolve(req.result||null); req.onerror=()=>reject(req.error);
+    });
+    return blob?URL.createObjectURL(blob):null;
+  }catch{ return null; }
+}
 async function extractVideoFrames(file){
   const url=URL.createObjectURL(file);
   try{
@@ -488,6 +523,14 @@ async function extractVideoFrames(file){
     return frames;
   }finally{ URL.revokeObjectURL(url); }
 }
+
+function parseScaleCode(code){
+  const digits=String(code||"").replace(/\D/g,"");
+  if(!/^2\d{12,13}$/.test(digits)) return null;
+  const grams=Number(digits.slice(7,12));
+  if(!Number.isFinite(grams)||grams<=0||grams>30000) return null;
+  return {weightKg:grams/1000};
+}
 async function registerByPhoto(file){
   closeScanner(); photoInitial=null; scannedExpiry="";
   showConfirm("",null,true);
@@ -509,10 +552,12 @@ async function registerByPhoto(file){
   try{
     const text=await ocrPhoto(file);
     const parsed=parseShelfText(text);
-    photoInitial={name:parsed.name,brand:"",size:parsed.size,price:parsed.price,aisle:parsed.aisle,imageUrl:photoUrl};
+    photoInitial={name:parsed.name,brand:"",size:parsed.size,price:parsed.price,aisle:parsed.aisle,imageUrl:photoUrl,
+      weightKg:parsed.weightKg??(parseScaleCode(code)||{}).weightKg??null,tareKg:parsed.tareKg,pricePerKg:parsed.pricePerKg};
     if(!scannedExpiry&&parsed.expiry) scannedExpiry=parsed.expiry;
   }catch{
-    photoInitial={name:"",brand:"",size:"",price:null,aisle:"",imageUrl:photoUrl};
+    photoInitial={name:"",brand:"",size:"",price:null,aisle:"",imageUrl:photoUrl,
+      weightKg:(parseScaleCode(code)||{}).weightKg??null,tareKg:null,pricePerKg:null};
   }
   if(code) lookupCode(code); else showConfirm("",null,false);
 }
@@ -658,6 +703,10 @@ function showConfirm(code,lookup,loading){
       <label><span>Quantidade / tamanho</span><input name="size" value="${esc(lookup&&lookup.size?lookup.size:(photoInitial?photoInitial.size:""))}" placeholder="Ex.: 2L, 500g"></label>
       <label><span>Preço da prateleira (R$)</span><input name="price" inputmode="decimal" placeholder="0,00" value="${photoInitial&&photoInitial.price!=null?decText(photoInitial.price,2):""}"></label>
       <label><span>Validade</span><input name="expiry" type="date" value="${esc(scannedExpiry)}"></label>
+      <label><span>Peso (kg)</span><input name="weightKg" inputmode="decimal" placeholder="0,000" value="${photoInitial&&photoInitial.weightKg!=null?decText(photoInitial.weightKg,3):((parseScaleCode(code)||{}).weightKg!=null?decText(parseScaleCode(code).weightKg,3):"")}"></label>
+      <label><span>Tara (kg)</span><input name="tareKg" inputmode="decimal" placeholder="0,000" value="${photoInitial&&photoInitial.tareKg!=null?decText(photoInitial.tareKg,3):""}"></label>
+      <label><span>Preço por kg (R$)</span><input name="pricePerKg" inputmode="decimal" placeholder="0,00" value="${photoInitial&&photoInitial.pricePerKg!=null?decText(photoInitial.pricePerKg,2):""}"></label>
+      <p class="dim" style="align-self:end;font-size:14px" id="weightSubtotal">${photoInitial&&photoInitial.weightKg!=null&&photoInitial.pricePerKg!=null?"Subtotal do peso: "+money(photoInitial.weightKg*photoInitial.pricePerKg):"Produto por peso: peso × R$/kg"}</p>
       <label><span>Corredor / localização</span><input name="aisle" value="${esc(photoInitial?photoInitial.aisle:"")}" placeholder="Ex.: Corredor 3"></label>
       <label><span>Quantidade</span><input name="qty" type="number" min="1" value="1"></label>
       ${target?"":`<label><span>Categoria</span><select name="category">${state.categories.map(c=>`<option value="${c.id}">${esc(c.name)}</option>`).join("")}</select></label>`}
@@ -690,6 +739,9 @@ function showConfirm(code,lookup,loading){
       if(parsed.price!=null) setField("price",decText(parsed.price,2));
       if(parsed.expiry) setField("expiry",parsed.expiry);
       setField("aisle",parsed.aisle);
+      if(parsed.weightKg!=null) setField("weightKg",decText(parsed.weightKg,3));
+      if(parsed.tareKg!=null) setField("tareKg",decText(parsed.tareKg,3));
+      if(parsed.pricePerKg!=null) setField("pricePerKg",decText(parsed.pricePerKg,2));
       showFillNote(parsed.name||parsed.price!=null
         ?"Preenchido pela foto — confira e corrija se precisar."
         :"Foto associada, mas não li nome/preço/validade nela. Complete abaixo ou fale os dados.");
@@ -701,6 +753,9 @@ function showConfirm(code,lookup,loading){
     const file=e.target.files&&e.target.files[0]; e.target.value=""; if(!file) return;
     showFillNote("Lendo o vídeo de todos os lados e preenchendo… pode levar alguns segundos.");
     try{
+      const videoId="video-"+Date.now();
+      const videoSaved=await saveVideoBlob(videoId,file).then(()=>true).catch(()=>false);
+      photoInitial={...(photoInitial||{name:"",brand:"",size:"",price:null,aisle:""}),videoId};
       const frames=await extractVideoFrames(file);
       if(frames[0]){
         photoInitial={...(photoInitial||{name:"",brand:"",size:"",price:null,aisle:""}),imageUrl:frames[0].dataUrl};
@@ -710,7 +765,7 @@ function showConfirm(code,lookup,loading){
             tap.parentElement.insertBefore(img,tap.parentElement.firstChild); }
           img.src=frames[0].dataUrl; }
       }
-      const merged={name:"",size:"",price:null,expiry:"",aisle:""};
+      const merged={name:"",size:"",price:null,expiry:"",aisle:"",weightKg:null,tareKg:null,pricePerKg:null};
       for(const frame of frames){
         if(!frame.blob) continue;
         try{
@@ -720,14 +775,20 @@ function showConfirm(code,lookup,loading){
           if(merged.price===null&&parsed.price!==null) merged.price=parsed.price;
           if(!merged.expiry&&parsed.expiry) merged.expiry=parsed.expiry;
           if(!merged.aisle&&parsed.aisle) merged.aisle=parsed.aisle;
+          if(merged.weightKg===null&&parsed.weightKg!=null) merged.weightKg=parsed.weightKg;
+          if(merged.tareKg===null&&parsed.tareKg!=null) merged.tareKg=parsed.tareKg;
+          if(merged.pricePerKg===null&&parsed.pricePerKg!=null) merged.pricePerKg=parsed.pricePerKg;
         }catch{}
       }
       setField("name",merged.name); setField("size",merged.size);
       if(merged.price!==null) setField("price",decText(merged.price,2));
       if(merged.expiry) setField("expiry",merged.expiry);
       setField("aisle",merged.aisle);
+      if(merged.weightKg!==null) setField("weightKg",decText(merged.weightKg,3));
+      if(merged.tareKg!==null) setField("tareKg",decText(merged.tareKg,3));
+      if(merged.pricePerKg!==null) setField("pricePerKg",decText(merged.pricePerKg,2));
       showFillNote(merged.name||merged.price!==null||merged.expiry
-        ?"Preenchido pelo vídeo — confira nome, preço e validade."
+        ?(videoSaved?"Vídeo salvo e campos preenchidos — confira e finalize o cadastro abaixo.":"Campos preenchidos, mas o vídeo não foi salvo neste aparelho. Finalize o cadastro abaixo.")
         :"Não li os dados no vídeo. Gire mais devagar, com luz, ou complete abaixo/falando.");
     }catch{ showFillNote("Não consegui ler esse vídeo. Tente de novo ou use a foto."); }
   };
@@ -784,10 +845,16 @@ function showConfirm(code,lookup,loading){
         if(parsed){ i.measureType=parsed.measureType; i.packageSize=parsed.packageSize; } }
       if(code) i.barcode=code; const aisle=String(fd.get("aisle")||"").trim(); if(aisle) i.aisle=aisle;
       const expiry=String(fd.get("expiry")||""); if(expiry) i.expiry=expiry;
-      const price=parseDec(fd.get("price")); if(price!=null){ i.pricing="unit"; i.unitPrice=price;
+      const price=parseDec(fd.get("price"));
+      const wKg=parseDec(fd.get("weightKg")), tKg=parseDec(fd.get("tareKg")), pKg=parseDec(fd.get("pricePerKg"));
+      if(wKg!=null||pKg!=null){ i.pricing="weight";
+        if(wKg!=null) i.weightKg=wKg; if(tKg!=null) i.tareKg=tKg; if(pKg!=null) i.pricePerKg=pKg;
+        if(price!=null) i.unitPrice=price;
+      } else if(price!=null){ i.pricing="unit"; i.unitPrice=price;
         i.pricePerBase=computePerBase(i.measureType,i.packageSize,price); }
       i.qty=Math.max(1,Number(fd.get("qty"))||1);
       if(photoInitial&&photoInitial.imageUrl) i.imageUrl=photoInitial.imageUrl;
+      if(photoInitial&&photoInitial.videoId) i.videoId=photoInitial.videoId;
       else if(lookup&&lookup.imageUrl) i.imageUrl=lookup.imageUrl;
       i.checked=true; };
     if(mode==="existing"&&target) apply(target);
@@ -820,6 +887,7 @@ function openDetail(catId,itemId){
     ["Medida",(item.packageSize!=null&&item.measureType!=="unidade")?`${decText(item.packageSize,item.packageSize%1===0?0:3)} ${item.measureType}`:(item.size||"Unidade")]];
   if(item.pricing==="weight"){
     rows.push(["Peso",item.weightKg!=null?`${decText(item.weightKg,3)} kg (${decText(item.weightKg*1000,0)} g)`:"—"],
+      ["Tara",item.tareKg!=null?decText(item.tareKg,3)+" kg":"—"],
       ["Preço por kg",item.pricePerKg!=null?money(item.pricePerKg):"—"],
       ["Preço por grama",item.pricePerKg!=null?"R$ "+decText(item.pricePerKg/1000,4):"—"]);
   }else{
@@ -837,6 +905,7 @@ function openDetail(catId,itemId){
       <button class="iconbtn" id="detailClose" type="button" aria-label="Fechar detalhe" style="background:var(--alt)">✕</button></div>
     ${item.imageUrl?`<img src="${esc(item.imageUrl)}" alt="Foto de ${esc(item.name)}" style="width:100%;max-height:320px;object-fit:contain;border-radius:16px;background:var(--surface)">`
       :`<div style="height:176px;border-radius:16px;background:var(--alt);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;color:var(--dim)"><span style="font-size:44px">📷</span>Sem foto ainda</div>`}
+    ${item.videoId?`<video id="detailVideo" controls playsinline aria-label="Vídeo de ${esc(item.name)}" style="width:100%;max-height:320px;border-radius:16px;background:#000;margin-top:12px"></video>`:""}
     <h2 style="font-size:24px">${esc(item.name)}</h2>
     <div style="background:var(--surface);border-radius:16px;padding:4px 16px">
       ${rows.map(([l,v])=>`<div style="display:flex;justify-content:space-between;gap:16px;padding:12px 0;border-bottom:1px solid var(--border)"><span class="dim">${esc(l)}</span><b style="text-align:right">${esc(v)}</b></div>`).join("")}
@@ -851,6 +920,8 @@ function openDetail(catId,itemId){
     </div>
     <button class="btn danger" id="detailDelete" type="button" style="width:100%;margin-top:12px;background:none">🗑 Excluir produto</button>`;
   modal.style.display="block";
+  if(item.videoId) loadVideoUrl(item.videoId).then(url=>{
+    const v=document.getElementById("detailVideo"); if(v&&url) v.src=url; });
   document.getElementById("detailClose").onclick=()=>{ modal.style.display="none"; detailRef=null; };
   document.getElementById("detailToggle").onclick=()=>{ item.checked=!item.checked; save(); render(); openDetail(catId,itemId); };
   document.getElementById("detailScan").onclick=()=>{ modal.style.display="none"; detailRef=null; scanTarget={catId,itemId}; openScanner(); };
