@@ -155,6 +155,7 @@ try{ state = JSON.parse(localStorage.getItem(KEY)) || initialState(); }catch{ st
 if(state.budgetGoal===undefined) state.budgetGoal=null;
 if(!Array.isArray(state.compareOptions)) state.compareOptions=[];
 if(state.receiptCheck===undefined) state.receiptCheck=null;
+if(state.receiptCheck&&state.receiptCheck.contingency===undefined) state.receiptCheck.contingency=false;
 if(state.currentStore===undefined) state.currentStore="";
 if(state.sharePricesOptIn===undefined) state.sharePricesOptIn=false;
 if(!Array.isArray(state.stores)) state.stores=[];
@@ -1802,42 +1803,80 @@ function accessKeyProblem(k){
   if(k.slice(0,2)!=="23") return "Chave de outro estado (não é Ceará): a consulta da SEFAZ-CE pode não encontrar; foto/texto da nota conferem do mesmo jeito.";
   return "";
 }
+// Digito 35 da chave (tpEmis): 9 = emitida em contingencia off-line,
+// pendente de autorizacao — a SEFAZ ainda nao tem a nota.
+function accessKeyContingency(k){ return /^\d{44}$/.test(k||"")&&k[34]==="9"; }
+const CONTINGENCY_EXPLAIN="Nota emitida em contingência, pendente de autorização: a loja ainda não transmitiu para a SEFAZ, por isso a consulta pela chave/QR ainda não encontra a nota lá. A conferência aqui é pelos itens da nota impressa (foto/texto); depois que a loja transmitir, a consulta oficial passa a encontrar.";
 let receiptKey="", receiptFallback=null, receiptCopied=false;
 
 function parseReceiptText(text){
-  const items=[]; let total=null, store="";
-  const moneyRe=/(\d{1,3}(?:\.\d{3})*,\d{2}|\d+\.\d{2})/g;
+  // Leitura da nota impressa (DANFE NFC-e): linhas "001 0000000531049
+  // REFRIG PEPSI PET 1L 1 un X 5,99 (2,23) 5,99" — item, codigo,
+  // descricao, qtde, unid., vl. unitario, (vl. tributos entre
+  // parenteses, que NAO e preco) e valor total. So le a secao de itens
+  // (cabecalho Item/Codigo/Descricao ate VALOR TOTAL) para imposto e
+  // pagamento nao virarem item falso.
+  const MONEY=String.raw`(?:\d{1,3}(?:\.\d{3})*,\d{2}|\d+\.\d{2}|\d+,\d{2})`;
+  const danfe=new RegExp(String.raw`^(?:(\d{1,3})\s+)?(?:(\d{6,14})\s+)?(.+?)\s+(\d+(?:[.,]\d{1,3})?)\s*(UNID|UND|UN|UM|KG|G|L|ML|PC|CX|PCT)?\.?\s*[xX×*]\s*(?:R\$\s*)?(${MONEY})(?:\s*\(\s*(?:R\$\s*)?${MONEY}\s*\))?(?:\s*=?\s*(?:R\$\s*)?(${MONEY}))?\s*$`,"i");
+  const noX=new RegExp(String.raw`^(?:(\d{1,3})\s+)?(?:(\d{6,14})\s+)?(.+?)\s+(\d+(?:[.,]\d{1,3})?)\s*(UNID|UND|UN|UM|KG|G|L|ML|PC|CX|PCT)\.?\s+(?:R\$\s*)?(${MONEY})(?:\s*\(\s*(?:R\$\s*)?${MONEY}\s*\))?(?:\s+(?:R\$\s*)?(${MONEY}))?\s*$`,"i");
+  const NON_ITEM=/valor total|subtotal|troco|desconto|trib|imposto|cartao|credito|debito|\bpix\b|dinheiro|pagamento|consumidor|chave de acesso|nfce|emissao|contingencia|pendente de autorizacao|obrigado|mastercard|\bvisa\b|\belo\b|fonte:? ibpt|valor aprox|protocolo|documento auxiliar|danfe|qtd\.? total|quantidade total|forma de pagamento|autorizacao de uso/;
+  const plain=v=>String(v||"").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"");
   const lines=String(text||"").split(/\n+/).map(l=>l.trim()).filter(Boolean);
+  const contingency=/contingencia|pendente de autorizacao/.test(plain(text));
+  let total=null;
   for(const line of lines){
-    const low=line.toLowerCase();
-    if(/valor total|total r\$|vl\.? total/.test(low)){
-      const ms=[...line.matchAll(moneyRe)]; if(ms.length) total=parseDec(ms[ms.length-1][1]);
-      continue;
-    }
-    // "2 UN x 5,00 10,00" / "0,500 KG x 61,19 30,60" / "2 x 25,90 = 51,80"
-    const m=line.match(/(\d+(?:[.,]\d+)?)\s*(?:UN|UND|KG|G|L|ML|PC|CX)?\s*[xX]\s*R?\$?\s*(\d{1,3}(?:\.\d{3})*,\d{2}|\d+\.\d{2})(?:\s*=?\s*R?\$?\s*(\d{1,3}(?:\.\d{3})*,\d{2}|\d+\.\d{2}))?/);
-    if(m){
-      let name=line.slice(0,m.index).replace(/^\d{1,4}\s+/,"").replace(/^\d{8,14}\s+/,"").replace(/[-–|]+$/,"").trim();
-      const qty=parseDec(m[1]), unitPrice=parseDec(m[2]);
-      const tot=m[3]!=null?parseDec(m[3]):(qty!=null&&unitPrice!=null?qty*unitPrice:null);
-      if(name.length>=3&&qty>0) items.push({name:name.slice(0,200),code:"",qty,unitPrice,total:tot});
-      continue;
-    }
-    // Linha "NOME ... 10,00" com quantidade 1 implícita só se parecer item.
-    const tail=line.match(/^(.{4,}?)\s+R?\$?\s*(\d{1,3}(?:\.\d{3})*,\d{2})$/);
-    if(tail&&!/(total|troco|desconto|imposto|tributo|pagamento|dinheiro|cartao|cartão|pix|subtotal)/i.test(low)){
-      const name=tail[1].replace(/^\d{1,4}\s+/,"").trim();
-      if(/[a-zà-ú]{3}/i.test(name)) items.push({name:name.slice(0,200),code:"",qty:1,unitPrice:parseDec(tail[2]),total:parseDec(tail[2])});
+    if(/valor total|total r\$/.test(plain(line))){
+      const ms=[...line.matchAll(new RegExp(MONEY,"g"))];
+      if(ms.length) total=parseDec(ms[ms.length-1][0]);
     }
   }
-  if(lines.length&&/[a-zà-ú]{3}/i.test(lines[0])&&lines[0].length<80) store=lines[0];
-  return {store,total,items};
+  const headerIdx=lines.findIndex(l=>{ const p=plain(l);
+    return /\bitem\b/.test(p)&&/(codigo|descricao|qtde|unid|vl\.? ?unit)/.test(p); });
+  let endIdx=lines.length;
+  if(headerIdx>=0) for(let i=headerIdx+1;i<lines.length;i++){
+    if(/valor total|qtd\.? total|quantidade total|forma de pagamento/.test(plain(lines[i]))){ endIdx=i; break; }
+  }
+  const items=[];
+  for(let i=(headerIdx>=0?headerIdx+1:0);i<endIdx;i++){
+    const line=lines[i];
+    if(NON_ITEM.test(plain(line))) continue;
+    const m=line.match(danfe)||line.match(noX);
+    if(m){
+      const name=m[3].replace(/[-–|]+$/,"").trim();
+      const qty=parseDec(m[4]), unitPrice=parseDec(m[6]);
+      const tot=m[7]!=null?parseDec(m[7]):(qty!=null&&unitPrice!=null?qty*unitPrice:null);
+      if(name.length>=3&&/[a-zà-ú]{2}/i.test(name)&&qty>0&&unitPrice!=null){
+        items.push({name:name.slice(0,200),code:(m[2]||"").slice(0,32),qty,unitPrice,total:tot});
+        continue;
+      }
+    }
+    if(headerIdx<0){
+      const tail=line.match(new RegExp(String.raw`^(.{4,}?)\s+(?:R\$\s*)?(${MONEY})$`));
+      if(tail){
+        const name=tail[1].replace(/^\d{1,4}\s+/,"").replace(/^\d{6,14}\s+/,"").trim();
+        const price=parseDec(tail[2]);
+        if(price>0&&/[a-zà-ú]{3}/i.test(name)&&!NON_ITEM.test(plain(name)))
+          items.push({name:name.slice(0,200),code:"",qty:1,unitPrice:price,total:price});
+      }
+    }
+  }
+  let store="";
+  const storeLimit=headerIdx>=0?headerIdx:Math.min(lines.length,3);
+  for(let i=0;i<storeLimit;i++){
+    const line=lines[i], p=plain(line);
+    if(line.length>=3&&line.length<80&&/[a-zà-ú]{3}/i.test(line)&&!NON_ITEM.test(p)
+      &&!/cnpj|cpf|documento auxiliar|danfe|nota fiscal/.test(p)&&!danfe.test(line)){
+      store=line.slice(0,160); break;
+    }
+  }
+  return {store,total,items,contingency,accessKeyFound:extractAccessKey(text)};
 }
 function normalizeName(name){
-  const stop=new Set(["de","da","do","das","dos","com","sem","un","und","kg","g","ml","l","pct","pc","cx","tipo"]);
+  const stop=new Set(["de","da","do","das","dos","com","sem","un","und","kg","g","ml","l","pct","pc","cx","tipo","pet","brasil","original"]);
+  const synonyms={refrig:"refrigerante",refri:"refrigerante"};
   return String(name||"").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"")
-    .replace(/[^a-z0-9 ]/g," ").split(/\s+/)
-    .filter(t=>t.length>1&&!stop.has(t)&&!/^\d+$/.test(t));
+    .replace(/[^a-z0-9 ]/g," ").split(/\s+/).map(t=>synonyms[t]||t)
+    .filter(t=>t.length>1&&!stop.has(t)&&!/^\d+$/.test(t)&&!/^\d+(l|ml|kg|g)$/.test(t));
 }
 function nameScore(a,b){
   const ta=new Set(normalizeName(a)), tb=new Set(normalizeName(b));
@@ -1857,7 +1896,7 @@ function compareReceipt(receipt){
   pairs.sort((a,b)=>b.score-a.score);
   const matchedR=new Map(), matchedP=new Set();
   for(const pr of pairs){ if(matchedR.has(pr.r)||matchedP.has(pr.p)) continue; matchedR.set(pr.r,pr.p); matchedP.add(pr.p); }
-  const divergences=[]; let okCount=0;
+  const divergences=[], okItems=[]; let okCount=0;
   const qtyText=(qty,item)=>item.pricing==="weight"?decText(qty,3)+" kg"
     :decText(qty,qty%1===0?0:3)+" "+pkgCount(effPkgType(item),qty);
   receipt.items.forEach((r,ri)=>{
@@ -1893,14 +1932,11 @@ function compareReceipt(receipt){
         plannedText:money(shelfPrice)+(isWeight?"/kg":""), receiptText:money(r.unitPrice)+(isWeight?"/kg":"")});
       diverged=true;
     }
-    if(!item.checked&&!diverged){
-      divergences.push({kind:"nota-sem-pegar",title:"Na nota, não marcado como pego: "+item.name,
-        detail:"Estava na lista ("+qtyText(plannedQty,item)+"), a nota cobrou "+qtyText(r.qty,item)+", mas você não marcou como pego no carrinho.",
-        value:r.total!=null?r.total:(r.unitPrice!=null?r.qty*r.unitPrice:0),
-        plannedText:qtyText(plannedQty,item), receiptText:qtyText(r.qty,item)});
-      diverged=true;
+    if(!diverged){
+      okCount++;
+      okItems.push({name:item.name,
+        detail:qtyText(r.qty,item)+" × "+(r.unitPrice!=null?money(r.unitPrice):"—")+" = "+money(r.total!=null?r.total:(r.unitPrice!=null?r.qty*r.unitPrice:0))+(item.checked?"":" · estava na lista e na nota, só não foi marcado como pego")});
     }
-    if(!diverged) okCount++;
   });
   picked.forEach(item=>{
     const pi=all.findIndex(i=>i.id===item.id);
@@ -1915,12 +1951,14 @@ function compareReceipt(receipt){
   divergences.sort((a,b)=>order[a.kind]-order[b.kind]||Math.abs(b.value)-Math.abs(a.value));
   const cartTotal=picked.reduce((a,i)=>a+subtotal(i),0);
   const receiptTotal=receipt.total!=null?receipt.total:receipt.items.reduce((a,r)=>a+(r.total||0),0);
-  return {divergences,okCount,cartTotal,receiptTotal,pickedCount:picked.length};
+  return {divergences,okCount,okItems,cartTotal,receiptTotal,pickedCount:picked.length};
 }
 let receiptError="";
 function saveReceipt(parsed,source,accessKey){
   if(!parsed.items.length){
-    receiptError="Não consegui ler itens nessa nota. Tente foto mais perto, com luz, ou cole o texto da nota.";
+    receiptError=(parsed.contingency||accessKeyContingency(accessKey||extractAccessKey(parsed.accessKeyFound||"")))
+      ? CONTINGENCY_EXPLAIN+" E não consegui ler os itens dessa foto/texto: tente foto mais perto, com luz, pegando a seção de itens da nota."
+      : "Não consegui ler itens nessa nota. Tente foto mais perto, com luz, ou cole o texto da nota.";
     openReceipt(); return;
   }
   const foundKey=extractAccessKey(parsed.accessKeyFound||"");
@@ -1928,7 +1966,7 @@ function saveReceipt(parsed,source,accessKey){
     receiptError="O texto/foto trouxe a nota da chave "+formatAccessKey(foundKey)+", diferente da chave "+formatAccessKey(accessKey)+" que você informou. Não misturei as notas: confira e envie só a nota certa.";
     receiptFallback={accessKey,officialUrl:SEFAZ_CE_URL}; openReceipt(); return;
   }
-  state.receiptCheck={checkedAt:Date.now(),source,accessKey:accessKey||foundKey||"",store:parsed.store||"",total:parsed.total,items:parsed.items};
+  state.receiptCheck={checkedAt:Date.now(),source,accessKey:accessKey||foundKey||"",contingency:!!parsed.contingency||accessKeyContingency(accessKey||foundKey||""),store:parsed.store||"",total:parsed.total,items:parsed.items};
   if((parsed.store||"").trim()){
     const storeName=parsed.store.trim();
     for(const c of state.categories) for(const i of c.items)
@@ -1970,7 +2008,9 @@ async function handleReceiptKey(key){
     receiptFallback={accessKey:key,officialUrl:SEFAZ_CE_URL}; openReceipt(); return;
   }
   if(parsed){ saveReceipt(parsed,"chave",key); return; }
-  receiptError="A SEFAZ-CE bloqueou a leitura automática desta nota exata (chave "+formatAccessKey(key)+"): a consulta pede o código captcha. Passo 2: abra a consulta oficial abaixo, cole essa chave e resolva o captcha. Passo 3: volte e cole o texto da consulta ou tire foto da nota impressa — eu comparo com sua lista do mesmo jeito.";
+  receiptError=accessKeyContingency(key)
+    ? CONTINGENCY_EXPLAIN+" Tire foto da nota impressa ou cole o texto dela no Passo 3 que eu confiro os itens com sua lista."
+    : "A SEFAZ-CE bloqueou a leitura automática desta nota exata (chave "+formatAccessKey(key)+"): a consulta pede o código captcha. Passo 2: abra a consulta oficial abaixo, cole essa chave e resolva o captcha. Passo 3: volte e cole o texto da consulta ou tire foto da nota impressa — eu comparo com sua lista do mesmo jeito.";
   receiptFallback={accessKey:key,officialUrl:SEFAZ_CE_URL};
   openReceipt();
 }
@@ -1984,7 +2024,9 @@ async function handleReceiptQr(content){
       const parsed=await fetchReceiptItems(content);
       if(parsed){ saveReceipt(parsed,"qr",key); return; }
     }
-    receiptError=key
+    receiptError=accessKeyContingency(key)
+      ? CONTINGENCY_EXPLAIN+" Tire foto da nota impressa ou cole o texto dela no Passo 3 que eu confiro os itens com sua lista."
+      : key
       ? "Li o QR Code desta nota (chave "+formatAccessKey(key)+"), mas a SEFAZ não devolveu os itens aqui (pode pedir captcha). Abra a consulta oficial pelo botão abaixo e depois cole o texto da consulta — ou tire foto da nota impressa para conferir."
       : "Li o QR Code desta nota, mas a SEFAZ não devolveu os itens aqui (pode pedir captcha). Abra a consulta oficial pelo botão abaixo e depois cole o texto da consulta — ou tire foto da nota impressa para conferir.";
     receiptFallback={accessKey:key,officialUrl:official?content.replace(/^http:/i,"https:"):SEFAZ_CE_URL};
@@ -2053,6 +2095,10 @@ function openReceipt(){
     </div>
     ${receipt&&report?`
     <h3 style="margin:20px 0 8px">Relatório${receipt.store?" · "+esc(receipt.store):""}</h3>
+    ${report.divergences.length===0
+      ?`<p role="status" style="background:var(--okbg);color:var(--ok);border:2px solid var(--ok);border-radius:16px;padding:16px;text-align:center;font-size:20px;font-weight:800">✓ BATEU — a nota confere com sua lista</p>`
+      :`<p role="alert" style="background:var(--accent);color:var(--on-accent);border-radius:16px;padding:16px;text-align:center;font-size:20px;font-weight:800">⚠ NÃO BATEU — ${report.divergences.length} ${report.divergences.length===1?"item divergente destacado":"itens divergentes destacados"} abaixo</p>`}
+    ${(receipt.contingency||accessKeyContingency(receipt.accessKey||""))?`<p role="alert" style="background:var(--warnbg);color:var(--warn);border-radius:16px;padding:12px 16px;font-weight:700">⚠ ${CONTINGENCY_EXPLAIN}</p>`:""}
     ${(()=>{
       const pickedStores=[...new Set(state.categories.flatMap(c=>c.items).filter(i=>i.checked&&(i.store||"").trim()).map(i=>i.store.trim()))];
       const expected=pickedStores.length?pickedStores:(state.currentStore.trim()?[state.currentStore.trim()]:[]);
@@ -2067,10 +2113,14 @@ function openReceipt(){
       <p style="display:flex;justify-content:space-between;margin:4px 0"><span class="dim">Carrinho pego (${report.pickedCount} itens)</span><b>${money(report.cartTotal)}</b></p>
       <p style="display:flex;justify-content:space-between;margin:4px 0"><span class="dim">Diferença (nota − carrinho)</span>
         <b style="color:${Math.abs(report.receiptTotal-report.cartTotal)<0.01?"var(--ok)":"var(--danger)"}">${money(report.receiptTotal-report.cartTotal)}</b></p>
-      <p class="dim" style="font-size:14px">${report.okCount} ${report.okCount===1?"item conferiu":"itens conferiram"} sem divergência · ${receipt.items.length} itens na nota · ${receipt.accessKey?"chave "+esc(formatAccessKey(receipt.accessKey))+" · ":""}conferido em ${new Date(receipt.checkedAt).toLocaleString("pt-BR")}</p>
+      <p class="dim" style="font-size:14px">${report.okCount} ${report.okCount===1?"item conferiu":"itens conferiram"} sem divergência · ${receipt.items.length} ${receipt.items.length===1?"item":"itens"} na nota · ${receipt.accessKey?"chave "+esc(formatAccessKey(receipt.accessKey))+" · ":""}conferido em ${new Date(receipt.checkedAt).toLocaleString("pt-BR")}</p>
     </div>
+    ${report.okItems.length?`<div style="background:var(--surface);border-radius:16px;padding:12px 16px;margin-top:12px">
+      <b style="color:var(--ok)">✓ Conferiu (${report.okItems.length} ${report.okItems.length===1?"item":"itens"})</b>
+      ${report.okItems.map(o=>`<p style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;margin:4px 0"><span style="font-weight:600">${esc(o.name)}</span><span class="dim">${esc(o.detail)}</span></p>`).join("")}
+    </div>`:""}
     ${report.divergences.length===0
-      ?`<p style="background:var(--okbg);color:var(--ok);border-radius:16px;padding:16px;text-align:center;font-size:18px;font-weight:800">✓ Nenhuma divergência: a nota bate com sua lista e o carrinho.</p>`
+      ?""
       :`<p style="background:var(--accent);color:var(--on-accent);border-radius:16px;padding:12px 16px;text-align:center;font-size:18px;font-weight:800;margin-top:12px">⚠ ${report.divergences.length} ${report.divergences.length===1?"item não bate":"itens não batem"} com sua lista — destacados em verde abaixo</p>
       <ul style="background:none;overflow:visible;display:grid;gap:8px;margin-top:12px">${report.divergences.map(d=>`
         <li style="background:var(--okbg);border-radius:16px;padding:12px 16px;border:4px solid var(--accent)">
@@ -2113,7 +2163,7 @@ function openReceipt(){
     receiptKey=k; receiptCopied=false;
     keyEl.value=formatAccessKey(k);
     const problem=accessKeyProblem(k);
-    keyMsg.textContent=k?(problem||"✓ Chave válida (44 dígitos, dígito verificador confere)."):"";
+    keyMsg.textContent=k?((problem||"✓ Chave válida (44 dígitos, dígito verificador confere).")+(accessKeyContingency(k)?" ⚠ "+CONTINGENCY_EXPLAIN+" Use a foto da nota impressa no Passo 3.":"")):"";
     keyMsg.style.color=problem?"var(--warn)":"var(--ok)";
     keyBtn.disabled=!(k.length===44&&accessKeyDvOk(k));
     keyBtn.style.opacity=keyBtn.disabled?"0.5":"1";
