@@ -106,6 +106,8 @@ const KEY = "lista-de-compras-v1";
 const uid = () => Math.random().toString(36).slice(2,10) + Date.now().toString(36);
 const brl = new Intl.NumberFormat("pt-BR",{style:"currency",currency:"BRL"});
 const money = n => brl.format(n);
+// Custo unitário: R$ 5,95 ÷ 10 pães = R$ 0,595 por pãozinho.
+const unitCost = n => new Intl.NumberFormat("pt-BR",{style:"currency",currency:"BRL",minimumFractionDigits:2,maximumFractionDigits:Math.abs(n*100-Math.round(n*100))>0.001?3:2}).format(n);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 function parseDec(raw){ const c=String(raw).trim().replace(/[^\d.,]/g,""); if(!c) return null;
   const n=Number(c.includes(",")?c.replace(/\./g,"").replace(",","."):c); return Number.isFinite(n)?n:null; }
@@ -151,7 +153,7 @@ function expiryNote(expiry){ if(!expiry) return null; const [y,m,d]=expiry.split
   return{text:`Validade ${label} · faltam ${days} dias`,status:"ok",days,warn:false}; }
 function expiryBadge(expiry){ const e=expiryNote(expiry); return e?`<span class="badge ${e.status}">${esc(e.text)}</span>`:""; }
 function costPerUnit(i){ return (i.unitPrice!=null&&i.unitsPerPackage!=null&&i.unitsPerPackage>0)?i.unitPrice/i.unitsPerPackage:null; }
-const PACKAGE_OPTIONS=[["unidade","Unidade (avulso)","unidades"],["pacote","Pacote","pacotes"],["fardo","Fardo","fardos"],["bandeja","Bandeja","bandejas"],["caixa","Caixa","caixas"],["quilo","Por quilo (kg)","kg"],["grama","Por grama (g)","g"]];
+const PACKAGE_OPTIONS=[["unidade","Unidade (avulso)","unidades"],["pacote","Pacote (com tantas unidades)","pacotes"],["fardo","Fardo (com tantas unidades)","fardos"],["bandeja","Bandeja (com tantas unidades)","bandejas"],["caixa","Caixa (com tantas unidades)","caixas"],["quilo","Por quilo (kg)","kg"],["grama","Por grama (g)","g"]];
 const pkgLabel=t=>{const o=PACKAGE_OPTIONS.find(o=>o[0]===t);return o?o[1].replace(/ \(.*\)$/,""):"Unidade";};
 const pkgPlural=t=>{const o=PACKAGE_OPTIONS.find(o=>o[0]===t);return o?o[2]:"unidades";};
 const pkgCount=(t,q)=>q===1?pkgLabel(t).toLowerCase():pkgPlural(t);
@@ -195,7 +197,7 @@ function render(){
     for(const item of visible){
       const exp=expiryNote(item.expiry);
       const sizeLabel=(item.packageSize!=null&&item.measureType!=="unidade")?`${decText(item.packageSize,item.packageSize%1===0?0:3)} ${item.measureType}`:item.size;
-      const meta=[item.aisle?"📍 "+item.aisle:"",item.brand,sizeLabel,(item.pricePerBase!=null&&item.measureType!=="unidade")?`${money(item.pricePerBase)}/${baseLabel(item.measureType)}`:"",(effPkgType(item)!=="unidade"||(item.unitsPerPackage||0)>0)?packageDescription(item):"",costPerUnit(item)!=null?`${money(costPerUnit(item))} por ${innerSingular(item)}`:"",
+      const meta=[item.aisle?"📍 "+item.aisle:"",item.brand,sizeLabel,(item.pricePerBase!=null&&item.measureType!=="unidade")?`${money(item.pricePerBase)}/${baseLabel(item.measureType)}`:"",(effPkgType(item)!=="unidade"||(item.unitsPerPackage||0)>0)?packageDescription(item):"",costPerUnit(item)!=null?`custo unitário ${unitCost(costPerUnit(item))} por ${innerSingular(item)}`:"",
         item.pricing==="weight"
           ? (item.weightKg!=null&&item.pricePerKg!=null?`${decText(item.weightKg,3)} kg × ${money(item.pricePerKg)}/kg`:"por peso")
           : (item.unitPrice!=null?`${item.qty} ${pkgCount(effPkgType(item),item.qty)} × ${money(item.unitPrice)}`:(item.qty>1?item.qty+" "+pkgPlural(effPkgType(item)):""))
@@ -268,20 +270,19 @@ function editorHtml(cat,item){
     ${field("Unidade / tamanho",text("size",item.size,"Ex.: 5kg, 1L, pct c/ 12"))}
   </div>
   <div style="background:var(--surface);border-radius:16px;padding:12px;margin:12px 0">
-    <b>Embalagem</b>
+    <b>Medida / embalagem</b>
     <div class="grid" style="margin-top:8px">
-      <label><span>Tipo de embalagem</span><select data-field="packageType" data-cat="${cat.id}" data-id="${item.id}" aria-label="Tipo de embalagem">
-        ${PACKAGE_OPTIONS.map(([v,l])=>`<option value="${v}" ${effPkgType(item)===v?"selected":""}>${l}</option>`).join("")}
+      <label><span>Tipo de medida / embalagem</span><select data-field="measurePackage" data-cat="${cat.id}" data-id="${item.id}" aria-label="Tipo de medida ou embalagem">
+        ${[["unidade","Unidade (avulso)"],["pacote","Pacote (com tantas unidades)"],["fardo","Fardo (com tantas unidades)"],["bandeja","Bandeja (com tantas unidades)"],["caixa","Caixa (com tantas unidades)"],["g","Gramas (g)"],["kg","Quilos (kg)"],["ml","Mililitros (ml)"],["L","Litros (L)"],["quilo","Venda por quilo (peso)"],["grama","Venda por grama (peso)"]].map(([v,l])=>{
+          const cur=item.pricing==="weight"?effPkgType(item):(["pacote","fardo","bandeja","caixa"].includes(effPkgType(item))?effPkgType(item):item.measureType);
+          return `<option value="${v}" ${cur===v?"selected":""}>${l}</option>`;}).join("")}
       </select></label>
-      ${effPkgType(item)!=="quilo"&&effPkgType(item)!=="grama"?field("Unidades dentro da embalagem",dec("unitsPerPackage",item.unitsPerPackage,0)):""}
-      ${effPkgType(item)!=="quilo"&&effPkgType(item)!=="grama"?field("Unidade de dentro (ex.: ovos, rolos, pacotes)",text("innerUnitLabel",item.innerUnitLabel||"","Ex.: ovos")):""}
-      <p style="align-self:end;font-weight:700">${effPkgType(item)==="quilo"||effPkgType(item)==="grama"?"Venda por peso: informe peso e preço por kg abaixo.":costPerUnit(item)!=null?`${packageDescription(item)} · custo de cada ${innerSingular(item)}: ${money(costPerUnit(item))}`:`${packageDescription(item)} · preço da embalagem ÷ unidades dentro = custo de cada ${innerSingular(item)}.`}</p>
+      ${effPkgType(item)!=="quilo"&&effPkgType(item)!=="grama"?field(effPkgType(item)==="pacote"?"Unidades no pacote (ex.: 10 pães)":effPkgType(item)==="fardo"?"Unidades no fardo (ex.: 20 pacotes)":effPkgType(item)==="bandeja"?"Unidades na bandeja (ex.: 30 ovos)":effPkgType(item)==="caixa"?"Unidades na caixa (ex.: 20 litros)":"Unidades na embalagem (ex.: 10 pães, 20 litros)",dec("unitsPerPackage",item.unitsPerPackage,0)):""}
+      ${effPkgType(item)!=="quilo"&&effPkgType(item)!=="grama"?field("Unidade de dentro (ex.: pães, litros, ovos)",text("innerUnitLabel",item.innerUnitLabel||"","Ex.: ovos")):""}
+      <p style="align-self:end;font-weight:700">${effPkgType(item)==="quilo"||effPkgType(item)==="grama"?"Venda por peso: informe peso e preço por kg abaixo.":costPerUnit(item)!=null?`${packageDescription(item)} · ${money(item.unitPrice)} ÷ ${item.unitsPerPackage} = custo unitário ${unitCost(costPerUnit(item))} por ${innerSingular(item)}`:`${packageDescription(item)} · preço da embalagem ÷ unidades dentro = custo de cada ${innerSingular(item)}.`}</p>
     </div>
   </div>
   ${item.pricing==="unit"?`<div class="grid">
-      <label><span>Tipo de medida</span><select data-field="measureType" data-cat="${cat.id}" data-id="${item.id}" aria-label="Tipo de medida">
-        ${[["unidade","Unidade"],["g","Gramas (g)"],["kg","Quilos (kg)"],["ml","Mililitros (ml)"],["L","Litros (L)"]].map(([v,l])=>`<option value="${v}" ${item.measureType===v?"selected":""}>${l}</option>`).join("")}
-      </select></label>
       ${item.measureType!=="unidade"?field(`Gramatura / tamanho (${item.measureType})`,dec("packageSize",item.packageSize,(item.measureType==="g"||item.measureType==="ml")?0:3)):""}
       ${item.measureType!=="unidade"&&item.packageSize!=null?field(`Preço por ${baseLabel(item.measureType)} (calculado, R$)`,dec("pricePerBase",item.pricePerBase)):""}
       ${item.pricePerBase!=null&&item.measureType!=="unidade"?`<p class="dim" style="align-self:end">= R$ ${decText(item.pricePerBase/1000,4)} por ${item.measureType==="g"||item.measureType==="kg"?"grama":"ml"}</p>`:""}
@@ -338,7 +339,14 @@ function bind(){
     const i=findItem(el.dataset.cat,el.dataset.id); if(!i) return;
     i[el.dataset.field]=el.dataset.field==="barcode"?el.value.replace(/\D/g,""):el.value;
     if(el.dataset.field==="measureType") i.pricePerBase=computePerBase(i.measureType,i.packageSize,i.unitPrice);
-    if(el.dataset.field==="packageType") i.pricing=(el.value==="quilo"||el.value==="grama")?"weight":"unit";
+    if(el.dataset.field==="measurePackage"){
+      const t=el.value;
+      if(["pacote","fardo","bandeja","caixa"].includes(t)){ i.packageType=t; i.pricing="unit"; }
+      else if(t==="quilo"||t==="grama"){ i.packageType=t; i.pricing="weight"; }
+      else if(t==="unidade"){ i.packageType="unidade"; i.measureType="unidade"; i.pricing="unit"; }
+      else { i.packageType="unidade"; i.measureType=t; i.pricing="unit"; }
+      i.pricePerBase=computePerBase(i.measureType,i.packageSize,i.unitPrice);
+    }
     save(); render(); });
   document.querySelectorAll("[data-dec]").forEach(el=>el.onchange=()=>{
     const i=findItem(el.dataset.cat,el.dataset.id); if(!i) return;
@@ -857,8 +865,8 @@ function showConfirm(code,lookup,loading){
       <label><span>Quantidade / tamanho</span><input name="size" value="${esc(lookup&&lookup.size?lookup.size:(photoInitial?photoInitial.size:""))}" placeholder="Ex.: 2L, 500g"></label>
       <label><span>Preço da prateleira (R$)</span><input name="price" inputmode="decimal" placeholder="0,00" value="${photoInitial&&photoInitial.price!=null?decText(photoInitial.price,2):""}"></label>
       <label><span>Validade</span><input name="expiry" type="date" value="${esc(scannedExpiry)}">${expiryBadge(scannedExpiry)}</label>
-      <label><span>Tipo de embalagem</span><select name="packageType" aria-label="Tipo de embalagem">${PACKAGE_OPTIONS.map(([v,l])=>`<option value="${v}">${l}</option>`).join("")}</select></label>
-      <label><span>Unidades dentro da embalagem</span><input name="unitsPerPackage" inputmode="decimal" placeholder="Ex.: 30 ovos, 20 pacotes, 2 rolos"></label>
+      <label><span>Tipo de medida / embalagem</span><select name="packageType" aria-label="Tipo de medida ou embalagem">${PACKAGE_OPTIONS.map(([v,l])=>`<option value="${v}">${l}</option>`).join("")}</select></label>
+      <label><span>Unidades na embalagem (ex.: 10 pães, 20 litros)</span><input name="unitsPerPackage" inputmode="decimal" placeholder="Ex.: 10 pães, 20 litros, 30 ovos"></label>
       <label><span>Unidade de dentro (ex.: ovos, rolos, pacotes)</span><input name="innerUnitLabel" placeholder="Ex.: ovos"></label>
       <label><span>Peso (kg ou g)</span><input name="weightKg" inputmode="decimal" placeholder="0,000" value="${photoInitial&&photoInitial.weightKg!=null?decText(photoInitial.weightKg,3):((parseScaleCode(code)||{}).weightKg!=null?decText(parseScaleCode(code).weightKg,3):"")}"></label>
       <label><span>Tara (kg)</span><input name="tareKg" inputmode="decimal" placeholder="0,000" value="${photoInitial&&photoInitial.tareKg!=null?decText(photoInitial.tareKg,3):""}"></label>
@@ -1127,7 +1135,7 @@ function openDetail(catId,itemId){
       [`Quantidade de ${pkgPlural(effPkgType(item))} pegas`,String(item.qty)],
       ["Preço da embalagem",item.unitPrice!=null?money(item.unitPrice):"—"]);
     if(item.unitsPerPackage!=null){ rows.push(["Unidades dentro da embalagem",`${item.unitsPerPackage} ${innerLabel(item)}`],
-      [`Custo de cada ${innerSingular(item)}`,costPerUnit(item)!=null?money(costPerUnit(item)):"—"]);
+      [`Custo de cada ${innerSingular(item)}`,costPerUnit(item)!=null?unitCost(costPerUnit(item)):"—"]);
       if(item.qty>1) rows.push([`Total de ${innerLabel(item)}`,String(item.qty*item.unitsPerPackage)]); }
     if(item.pricePerBase!=null&&item.measureType!=="unidade")
       rows.push([`Preço por ${baseLabel(item.measureType)}`,money(item.pricePerBase)],
@@ -1187,7 +1195,7 @@ function openSummary(){
   const inner=({c,i})=>`${i.imageUrl?`<img class="thumb" src="${esc(i.imageUrl)}" alt="">`:""}
     <div class="grow"><span class="name">${esc(i.name)}</span><span class="meta">${esc(c.name)}${
       i.pricing==="weight"?(i.weightKg!=null&&i.pricePerKg!=null?` · ${decText(i.weightKg,3)} kg × ${money(i.pricePerKg)}/kg`:" · por peso")
-      :(i.unitPrice!=null?` · ${i.qty} ${pkgPlural(effPkgType(i))} × ${money(i.unitPrice)}`:"")}${effPkgType(i)!=="unidade"||(i.unitsPerPackage||0)>0?" · "+packageDescription(i):""}${costPerUnit(i)!=null?` · ${money(costPerUnit(i))} por ${innerSingular(i)}`:""}</span>${expiryBadge(i.expiry)}</div>
+      :(i.unitPrice!=null?` · ${i.qty} ${pkgPlural(effPkgType(i))} × ${money(i.unitPrice)}`:"")}${effPkgType(i)!=="unidade"||(i.unitsPerPackage||0)>0?" · "+packageDescription(i):""}${costPerUnit(i)!=null?` · custo unitário ${unitCost(costPerUnit(i))} por ${innerSingular(i)}`:""}</span>${expiryBadge(i.expiry)}</div>
     <div class="sub"><b>${hasPrice(i)?money(subtotal(i)):"—"}</b></div>`;
   const line=x=>`<li><div class="row">${inner(x)}</div></li>`;
   const missingLine=({c,i})=>`<li><button type="button" data-scan-missing data-cat="${c.id}" data-id="${i.id}"
@@ -1273,7 +1281,7 @@ function openCompare(){
     :`<p class="dim" style="background:var(--surface);border-radius:16px;padding:24px;text-align:center;margin-top:16px">Nenhuma opção ainda. Adicione duas ou mais (ex.: 10 pães e 6 pães) para ver qual compensa por unidade.</p>`}
     ${fromList.length?`<h2>Da sua lista</h2><ul>${fromList.map(({c,i})=>`<li><div class="row">
       <div class="grow"><span class="name">${esc(i.name)}</span><span class="meta">${esc(c.name)} · ${packageDescription(i)} · ${money(i.unitPrice||0)}</span></div>
-      <div class="sub"><b>${money(costPerUnit(i))} por ${innerSingular(i)}</b></div></div></li>`).join("")}</ul>`:""}`;
+      <div class="sub"><b>${unitCost(costPerUnit(i))} por ${innerSingular(i)}</b></div></div></li>`).join("")}</ul>`:""}`;
   document.getElementById("compare").style.display="block";
   document.getElementById("compareClose").onclick=()=>document.getElementById("compare").style.display="none";
   const form=document.getElementById("compareForm");
