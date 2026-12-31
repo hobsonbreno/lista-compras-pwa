@@ -61,7 +61,7 @@
 <footer>
   <div id="checkout"></div>
   <div class="foot">
-    <div class="total"><span class="dim" id="footLabel"></span><b id="footTotal"></b></div>
+    <div class="total"><span class="dim" id="footLabel"></span><b id="footTotal"></b><span id="footGoal" style="font-size:14px;font-weight:600"></span></div>
     <button class="btn" id="checkoutBtn" type="button">🛒 Caixa</button>
     <button class="btn" id="summaryBtn" type="button">☰ Resumo</button>
     <button class="btn primary" id="scanBtn" type="button">▦ Escanear</button>
@@ -107,14 +107,14 @@ const decText=(n,d=2)=> n==null?"":n.toFixed(d).replace(".",",");
 const subtotal=i=> i.pricing==="weight"&&i.pricePerKg!=null ? (i.weightKg||0)*i.pricePerKg : i.qty*(i.unitPrice||0);
 const hasPrice=i=> i.unitPrice!=null||(i.weightKg!=null&&i.pricePerKg!=null);
 
-function newItem(name,pricing="unit"){return{id:uid(),name,brand:"",size:"",qty:1,unitPrice:null,measureType:"unidade",packageSize:null,pricePerBase:null,pricing,weightKg:null,tareKg:null,pricePerKg:null,barcode:"",aisle:"",expiry:"",imageUrl:null,videoId:null,checked:false};}
+function newItem(name,pricing="unit"){return{id:uid(),name,brand:"",size:"",qty:1,unitPrice:null,measureType:"unidade",packageSize:null,pricePerBase:null,pricing,weightKg:null,tareKg:null,pricePerKg:null,barcode:"",aisle:"",specs:"",expiry:"",imageUrl:null,videoId:null,checked:false};}
 const baseLabel=t=>(t==="g"||t==="kg")?"kg":"L";
 function packageBase(type,size){ if(size==null||size<=0) return null; if(type==="g"||type==="ml") return size/1000; if(type==="kg"||type==="L") return size; return null; }
 function computePerBase(type,size,price){ const b=packageBase(type,size); return (b==null||price==null)?null:price/b; }
 function parseSizeText(text){ const m=String(text).trim().toLowerCase().match(/([\d.,]+)\s*(kg|g|ml|l)\b/); if(!m) return null; const a=parseDec(m[1]); if(a==null||a<=0) return null; return{measureType:m[2]==="l"?"L":m[2],packageSize:a}; }
 function initialState(){
   const cat=(name,items)=>({id:uid(),name,items:items.map(([n,p])=>newItem(n,p||"unit"))});
-  return {checkoutValue:null,categories:[
+  return {checkoutValue:null,budgetGoal:null,categories:[
     cat("Higiene e limpeza",[["Papel higiênico"],["Papel toalha"],["Sabão para lavar roupa"],["Detergente"],["Água sanitária"]]),
     cat("Descartáveis",[["Prato descartável"]]),
     cat("Mercearia",[["Arroz"],["Farinha"],["Macarrão"],["Batata palha"],["Lata de milho"],["Azeitona"],["Creme de cebola"]]),
@@ -127,7 +127,8 @@ function initialState(){
 }
 let state;
 try{ state = JSON.parse(localStorage.getItem(KEY)) || initialState(); }catch{ state = initialState(); }
-for(const c of state.categories) for(const i of c.items){ i.measureType=i.measureType||"unidade"; if(i.packageSize===undefined)i.packageSize=null; if(i.pricePerBase===undefined)i.pricePerBase=null; }
+if(state.budgetGoal===undefined) state.budgetGoal=null;
+for(const c of state.categories) for(const i of c.items){ i.measureType=i.measureType||"unidade"; if(i.packageSize===undefined)i.packageSize=null; if(i.pricePerBase===undefined)i.pricePerBase=null; if(i.specs===undefined)i.specs=""; }
 let onlyMissing=false, expandedId=null, checkoutOpen=false, confirmDelete=null, scanTarget=null;
 
 function save(){ try{ localStorage.setItem(KEY,JSON.stringify(state)); }catch{} }
@@ -201,12 +202,16 @@ function render(){
 
   document.getElementById("footLabel").textContent=`Subtotal · ${t.picked} de ${t.total} pegos`;
   document.getElementById("footTotal").textContent=money(t.pickedSum);
+  document.getElementById("footGoal").innerHTML=state.budgetGoal!=null
+    ?`Meta ${money(state.budgetGoal)} · ${state.budgetGoal-t.pickedSum>=0?`<span style="color:var(--accent)">resta ${money(state.budgetGoal-t.pickedSum)}</span>`:`<span style="color:var(--danger)">passou ${money(t.pickedSum-state.budgetGoal)}</span>`}`:"";
   document.getElementById("checkoutBtn").classList.toggle("on",checkoutOpen);
   const co=document.getElementById("checkout");
   co.style.display=checkoutOpen?"block":"none";
   if(checkoutOpen){
     const diff=state.checkoutValue!=null?state.checkoutValue-t.pickedSum:null;
     co.innerHTML=`<div class="grid">
+      <label><span>Meta de compra (valor em caixa)</span>
+        <input id="budgetGoal" inputmode="decimal" placeholder="Ex.: 500,00" value="${decText(state.budgetGoal)}" aria-label="Meta de compra (valor em caixa)"></label>
       <label><span>Valor cobrado no caixa</span>
         <input id="checkoutValue" inputmode="decimal" placeholder="0,00" value="${decText(state.checkoutValue)}" aria-label="Valor cobrado no caixa"></label>
       <div><span class="dim" style="font-size:14px;font-weight:500">Diferença</span>
@@ -215,7 +220,11 @@ function render(){
           :Math.abs(diff)<0.005?'<span style="color:var(--accent)">Bateu certinho ✓</span>'
           :diff>0?`<span style="color:var(--danger)">Caixa ${money(diff)} a mais</span>`
           :`<span style="color:var(--accent)">Caixa ${money(-diff)} a menos</span>`}</div></div></div>
-      <p class="dim" style="font-size:14px">Comparando com o subtotal dos itens pegos: ${money(t.pickedSum)}.</p>`;
+      <p class="dim" style="font-size:14px">Comparando com o subtotal dos itens pegos: ${money(t.pickedSum)}.</p>
+      ${state.budgetGoal!=null?`<p style="font-weight:700">Meta ${money(state.budgetGoal)} · já pegou ${money(t.pickedSum)} · ${state.budgetGoal-t.pickedSum>=0?"ainda resta "+money(state.budgetGoal-t.pickedSum)+" do limite":"passou "+money(t.pickedSum-state.budgetGoal)+" do limite"}</p>`:""}`;
+    const goalInput=document.getElementById("budgetGoal");
+    goalInput.addEventListener("input",()=>{ state.budgetGoal=parseDec(goalInput.value); save(); });
+    goalInput.addEventListener("change",render);
     const input=document.getElementById("checkoutValue");
     input.addEventListener("input",()=>{ state.checkoutValue=parseDec(input.value); save();
       document.getElementById("footTotal").textContent=money(totals().pickedSum); });
@@ -257,6 +266,7 @@ function editorHtml(cat,item){
   <div class="grid" style="margin-top:12px">
     ${field("Validade",text("expiry",item.expiry,"","date"))}
     ${field("Corredor / localização",text("aisle",item.aisle||"","Ex.: Corredor 3"))}
+    ${field("Especificações",text("specs",item.specs||"","Conteúdo, embalagem, categoria…"),true)}
     ${field("Código de barras",text("barcode",item.barcode,"Sem código"))}
   </div>
   <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:16px">
@@ -454,6 +464,14 @@ const CATEGORY_HINTS=[
  [/refrigerante|suco|água|agua|cerveja|vinho|energético|energetico/i,"bebidas"],
  [/papel higiênico|papel higienico|detergente|sabão|sabao|água sanitária|agua sanitaria|desinfetante|amaciante|shampoo|sabonete|creme dental|tira.?manchas|alvejante/i,"higiene"],
  [/prato descartável|prato descartavel|copo descartável|guardanapo|papel toalha/i,"descart"],
+ [/toilet|hygiene|cleaning|detergent|soap|shampoo/i,"higiene"],
+ [/beverage|drink|soda|juice|water|beer|wine/i,"bebidas"],
+ [/dairy|cheese|meat|egg|yogurt|milk/i,"frios"],
+ [/bread|bakery|cake/i,"padaria"],
+ [/sauce|condiment|ketchup|mayonnaise/i,"molhos"],
+ [/fruit|vegetable/i,"hortifruti"],
+ [/pasta|rice|cereal|snack|flour|sugar|coffee/i,"mercearia"],
+ [/disposable|napkin|paper towel/i,"descart"],
 ];
 function suggestCategoryId(name){
   for(const [re,key] of CATEGORY_HINTS){
@@ -721,20 +739,45 @@ document.getElementById("scanPhoto").onchange=async e=>{
 // ---- busca na base pública + confirmação ----
 async function lookupCode(code){
   showConfirm(code,null,true);
-  let result={found:false,name:"",brand:"",size:"",imageUrl:null,error:null};
-  try{
-    const res=await fetch(`https://world.openfoodfacts.org/api/v2/product/${code}.json?fields=code,product_name,product_name_pt,generic_name_pt,generic_name,brands,quantity,product_quantity,product_quantity_unit,image_front_small_url,image_front_url,image_url`);
-    const data=await res.json();
-    if(data.status===1&&data.product){ const p=data.product;
-      result={found:true,name:(p.product_name_pt||p.product_name||p.generic_name_pt||p.generic_name||"").trim(),
-        brand:(p.brands||"").split(",")[0].trim(),
-        size:(p.quantity||(p.product_quantity?`${p.product_quantity} ${p.product_quantity_unit||""}`.trim():"")).trim(),
-        imageUrl:p.image_front_small_url||p.image_front_url||p.image_url||null,error:null};
-    }
-  }catch{ result.error="Sem conexão com a base pública. Preencha manualmente."; }
+  let result={found:false,name:"",brand:"",size:"",specs:"",categoryHint:"",imageUrl:null,error:null};
+  // Alimento, produto geral (papel higiênico, limpeza…) e beleza/higiene.
+  const hosts=["world.openfoodfacts.org","world.openproductsfacts.org","world.openbeautyfacts.org"];
+  const fields="code,product_name,product_name_pt,generic_name_pt,generic_name,brands,quantity,product_quantity,product_quantity_unit,serving_size,categories,packaging,packaging_text_pt,packaging_text,labels,image_front_small_url,image_front_url,image_url";
+  let anyResponse=false;
+  for(const host of hosts){
+    try{
+      const res=await fetch(`https://${host}/api/v2/product/${code}.json?fields=${fields}`);
+      if(!res.ok) continue;
+      anyResponse=true;
+      const data=await res.json();
+      if(data.status!==1||!data.product) continue;
+      const p=data.product, text=k=>typeof p[k]==="string"?p[k].trim():"";
+      let size=text("quantity");
+      const qtyNum=Number(p.product_quantity), qtyUnit=text("product_quantity_unit").toLowerCase();
+      if(!size&&Number.isFinite(qtyNum)&&qtyNum>0&&qtyUnit){
+        size=(qtyUnit==="ml"||qtyUnit==="g")&&qtyNum>=1000
+          ?String(qtyNum/1000).replace(".",",")+" "+(qtyUnit==="ml"?"L":"kg")
+          :String(qtyNum).replace(".",",")+" "+qtyUnit;
+      }
+      if(!size) size=text("serving_size");
+      const categories=text("categories").split(",").map(c=>c.replace(/^[a-z]{2}:/,"").trim()).filter(Boolean);
+      const packaging=text("packaging_text_pt")||text("packaging_text")||text("packaging");
+      const specs=[size?"Conteúdo: "+size:"",
+        packaging?"Embalagem: "+packaging:"",
+        text("serving_size")&&text("serving_size")!==size?"Porção: "+text("serving_size"):"",
+        categories.length?"Categoria na base: "+categories.join(" › "):"",
+        text("labels")?"Selos: "+text("labels"):""].filter(Boolean).join(" · ").slice(0,400);
+      result={found:true,
+        name:(text("product_name_pt")||text("product_name")||text("generic_name_pt")||text("generic_name")).slice(0,160),
+        brand:(text("brands").split(",")[0]||"").trim().slice(0,120),
+        size:size.slice(0,60),specs,categoryHint:categories.join(" "),
+        imageUrl:text("image_front_small_url")||text("image_front_url")||text("image_url")||null,error:null};
+      break;
+    }catch{ /* tenta a próxima base */ }
+  }
+  if(!result.found&&!anyResponse) result.error="Sem conexão com a base pública. Preencha manualmente.";
   showConfirm(code,result,false);
 }
-
 function showConfirm(code,lookup,loading){
   const modal=document.getElementById("confirm"), inner=document.getElementById("confirmInner");
   let existing=null;
@@ -756,7 +799,7 @@ function showConfirm(code,lookup,loading){
       <div><div class="dim" style="font-size:14px">Código de barras</div>
         <div style="font-size:18px;font-weight:700">${esc(code)}</div>
         ${loading?'<div class="dim">Buscando na base pública…</div>':""}
-        ${lookup&&lookup.found?'<div style="color:var(--accent)">Encontrado na base pública. Confira e corrija se precisar.</div>':""}
+        ${lookup&&lookup.found?'<div style="color:var(--accent)">Encontrado na base pública: nome, marca, tamanho e especificações já preenchidos. Confira e corrija se precisar.</div>':""}
         ${lookup&&!lookup.found?`<div style="color:var(--warn)">${esc(lookup.error||"Não está na base pública. Preencha manualmente.")}</div>`:""}
         ${target?`<div>Vai atualizar: <b>${esc(target.name)}</b></div>`:""}
         ${!target&&existing?`<div>Já está na lista: <b>${esc(existing.item.name)}</b></div>`:""}
@@ -778,6 +821,7 @@ function showConfirm(code,lookup,loading){
       <label><span>Tara (kg)</span><input name="tareKg" inputmode="decimal" placeholder="0,000" value="${photoInitial&&photoInitial.tareKg!=null?decText(photoInitial.tareKg,3):""}"></label>
       <label><span>Preço por kg (R$)</span><input name="pricePerKg" inputmode="decimal" placeholder="0,00" value="${photoInitial&&photoInitial.pricePerKg!=null?decText(photoInitial.pricePerKg,2):""}"></label>
       <p class="dim" style="align-self:end;font-size:14px" id="weightSubtotal">${photoInitial&&photoInitial.weightKg!=null&&photoInitial.pricePerKg!=null?"Subtotal do peso: "+money(photoInitial.weightKg*photoInitial.pricePerKg):"Produto por peso: peso × R$/kg"}</p>
+      <label class="full"><span>Especificações (base pública)</span><input name="specs" value="${esc(lookup&&lookup.specs?lookup.specs:"")}" placeholder="Conteúdo, embalagem, categoria…"></label>
       <label><span>Corredor / localização</span><input name="aisle" value="${esc(photoInitial?photoInitial.aisle:"")}" placeholder="Ex.: Corredor 3"></label>
       <label><span>Quantidade</span><input name="qty" type="number" min="1" value="1"></label>
       ${target?"":`<label><span>Categoria</span><select name="category">${state.categories.map(c=>`<option value="${c.id}">${esc(c.name)}</option>`).join("")}</select></label>`}
@@ -792,7 +836,7 @@ function showConfirm(code,lookup,loading){
   document.getElementById("confirmClose").onclick=()=>{ modal.style.display="none"; scanTarget=null; };
   { const nameEl=document.querySelector('#confirmForm [name="name"]');
     const sel=document.querySelector('#confirmForm [name="category"]');
-    if(nameEl&&sel){ const cid=suggestCategoryId(nameEl.value); if(cid) sel.value=cid; } }
+    if(nameEl&&sel){ const cid=suggestCategoryId(nameEl.value+" "+(lookup?lookup.categoryHint||"":"")); if(cid) sel.value=cid; } }
   // Microfone ao lado de cada campo: fala e preenche só aquele campo.
   document.querySelectorAll("#confirmForm input").forEach(input=>{
     const btn=document.createElement("button");
@@ -981,6 +1025,7 @@ function showConfirm(code,lookup,loading){
       const size=String(fd.get("size")||"").trim(); if(size){ i.size=size; const parsed=parseSizeText(size);
         if(parsed){ i.measureType=parsed.measureType; i.packageSize=parsed.packageSize; } }
       if(code) i.barcode=code; const aisle=String(fd.get("aisle")||"").trim(); if(aisle) i.aisle=aisle;
+      const specs=String(fd.get("specs")||"").trim(); if(specs) i.specs=specs;
       const expiry=String(fd.get("expiry")||""); if(expiry) i.expiry=expiry;
       const price=parseDec(fd.get("price"));
       let wKg=parseDec(fd.get("weightKg")), tKg=parseDec(fd.get("tareKg")); const pKg=parseDec(fd.get("pricePerKg"));
@@ -1036,6 +1081,7 @@ function openDetail(catId,itemId){
       rows.push([`Preço por ${baseLabel(item.measureType)}`,money(item.pricePerBase)],
         [item.measureType==="g"||item.measureType==="kg"?"Preço por grama":"Preço por ml","R$ "+decText(item.pricePerBase/1000,4)]);
   }
+  if(item.specs) rows.push(["Especificações",item.specs]);
   rows.push(["Código de barras",item.barcode||"—"],["Corredor / localização",item.aisle||"—"],["Validade",exp?exp.text:"—"],
     ["Situação",item.checked?"No carrinho ✓":"Ainda falta pegar"]);
   const modal=document.getElementById("detail");
@@ -1084,24 +1130,56 @@ function openSummary(){
   for(const c of state.categories) for(const i of c.items) (i.checked?picked:missing).push({c,i});
   const total=picked.reduce((sum,{i})=>sum+subtotal(i),0);
   const diff=state.checkoutValue!=null?state.checkoutValue-total:null;
-  const line=({c,i})=>`<li><div class="row">${i.imageUrl?`<img class="thumb" src="${esc(i.imageUrl)}" alt="">`:""}
+  const goal=state.budgetGoal, remaining=goal!=null?goal-total:null;
+  const goalPct=goal!=null&&goal>0?Math.min(100,Math.round(total/goal*100)):0;
+  const inner=({c,i})=>`${i.imageUrl?`<img class="thumb" src="${esc(i.imageUrl)}" alt="">`:""}
     <div class="grow"><span class="name">${esc(i.name)}</span><span class="meta">${esc(c.name)}${
       i.pricing==="weight"?(i.weightKg!=null&&i.pricePerKg!=null?` · ${decText(i.weightKg,3)} kg × ${money(i.pricePerKg)}/kg`:" · por peso")
       :(i.unitPrice!=null?` · ${i.qty} × ${money(i.unitPrice)}`:"")}</span></div>
-    <div class="sub"><b>${hasPrice(i)?money(subtotal(i)):"—"}</b></div></div></li>`;
+    <div class="sub"><b>${hasPrice(i)?money(subtotal(i)):"—"}</b></div>`;
+  const line=x=>`<li><div class="row">${inner(x)}</div></li>`;
+  const missingLine=({c,i})=>`<li><button type="button" data-scan-missing data-cat="${c.id}" data-id="${i.id}"
+    aria-label="Escanear ${esc(i.name)} para cadastrar e marcar pego"
+    style="display:flex;align-items:center;gap:12px;width:100%;padding:8px 12px;text-align:left">${inner({c,i})}
+    <span style="width:44px;height:44px;flex:none;border-radius:99px;background:var(--accent);color:var(--on-accent);display:flex;align-items:center;justify-content:center;font-size:20px">▦</span></button></li>`;
   document.getElementById("summaryInner").innerHTML=`
     <div style="display:flex;justify-content:space-between;align-items:center">
       <h2 style="margin:8px 0">Lista final do carrinho</h2>
       <button class="iconbtn" id="summaryClose" type="button" aria-label="Fechar resumo" style="background:var(--alt)">✕</button></div>
+    <div style="background:var(--surface);border-radius:16px;padding:16px;margin-bottom:16px">
+      <label><span>Meta de compra (valor em caixa)</span>
+        <input id="summaryGoal" inputmode="decimal" placeholder="Ex.: 500,00" value="${decText(goal)}" aria-label="Meta de compra (valor em caixa)"></label>
+      <div id="summaryGoalInfo">${goal!=null?`
+        <div style="font-size:18px;margin-top:12px;display:grid;gap:4px">
+          <div style="display:flex;justify-content:space-between"><span class="dim">Meta de compra</span><b>${money(goal)}</b></div>
+          <div style="display:flex;justify-content:space-between"><span class="dim">Já pegou</span><b>${money(total)}</b></div>
+          <div style="display:flex;justify-content:space-between"><span class="dim">Ainda resta do limite</span>
+            <b style="color:${remaining<0?"var(--danger)":"var(--accent)"}">${remaining<0?"passou "+money(-remaining):money(remaining)}</b></div>
+        </div>
+        <div class="bar"><div style="width:${goalPct}%;${remaining<0?"background:var(--danger)":""}"></div></div>
+        <p class="dim" style="font-size:14px;margin:4px 0 0">${goalPct}% da meta usada</p>`
+      :`<p class="dim" style="font-size:14px">Informe quanto tem em caixa para a compra e acompanhe aqui quanto já pegou e quanto ainda resta do limite.</p>`}
+      </div>
+    </div>
     ${picked.length?`<ul>${picked.map(line).join("")}</ul>`
       :`<p class="dim" style="background:var(--surface);border-radius:16px;padding:24px;text-align:center">Nada pego ainda. Marque os itens conforme colocar no carrinho.</p>`}
     <div style="background:var(--surface);border-radius:16px;padding:16px;margin-top:16px">
       <div style="display:flex;justify-content:space-between;align-items:center"><b>Subtotal (${picked.length} itens pegos)</b><b style="font-size:24px">${money(total)}</b></div>
       ${diff!=null?`<p style="text-align:right;font-weight:600">Caixa ${money(state.checkoutValue)} · ${Math.abs(diff)<0.005?"bateu certinho ✓":diff>0?money(diff)+" a mais":money(-diff)+" a menos"}</p>`:""}
     </div>
-    ${missing.length?`<h2>Ainda falta pegar (${missing.length})</h2><ul style="opacity:.85">${missing.map(line).join("")}</ul>`:""}`;
+    ${missing.length?`<h2 style="margin-bottom:4px">Ainda falta pegar (${missing.length})</h2>
+      <p class="dim" style="font-size:14px;margin:0 0 8px">Toque num item para abrir o scanner dele e seguir o cadastro.</p>
+      <ul>${missing.map(missingLine).join("")}</ul>`:""}`;
   document.getElementById("summary").style.display="block";
   document.getElementById("summaryClose").onclick=()=>document.getElementById("summary").style.display="none";
+  const goalInput=document.getElementById("summaryGoal");
+  goalInput.addEventListener("input",()=>{ state.budgetGoal=parseDec(goalInput.value); save(); });
+  goalInput.addEventListener("change",()=>{ render(); openSummary(); });
+  document.querySelectorAll("[data-scan-missing]").forEach(el=>el.onclick=()=>{
+    document.getElementById("summary").style.display="none";
+    scanTarget={catId:el.dataset.cat,itemId:el.dataset.id};
+    openScanner();
+  });
 }
 document.getElementById("summaryBtn").onclick=openSummary;
 
