@@ -97,6 +97,7 @@
 <div class="modal" id="detail"><div class="inner" id="detailInner"></div></div>
 <div class="modal" id="summary"><div class="inner" id="summaryInner"></div></div>
 <div class="modal" id="compare"><div class="inner" id="compareInner"></div></div>
+<div class="modal" id="prices"><div class="inner" id="pricesInner"></div></div>
 <div class="modal" id="receipt"><div class="inner" id="receiptInner"></div></div>
 
 <script src="https://cdn.jsdelivr.net/npm/@zxing/library@0.21.3/umd/index.min.js"></script>
@@ -115,14 +116,14 @@ const decText=(n,d=2)=> n==null?"":n.toFixed(d).replace(".",",");
 const subtotal=i=> i.pricing==="weight"&&i.pricePerKg!=null ? (i.weightKg||0)*i.pricePerKg : i.qty*(i.unitPrice||0);
 const hasPrice=i=> i.unitPrice!=null||(i.weightKg!=null&&i.pricePerKg!=null);
 
-function newItem(name,pricing="unit"){return{id:uid(),name,brand:"",size:"",qty:1,unitPrice:null,measureType:"unidade",packageSize:null,pricePerBase:null,unitsPerPackage:null,packageType:"unidade",innerUnitLabel:"",pricing,weightKg:null,tareKg:null,pricePerKg:null,barcode:"",aisle:"",specs:"",expiry:"",imageUrl:null,videoId:null,checked:false};}
+function newItem(name,pricing="unit"){return{id:uid(),name,brand:"",size:"",qty:1,unitPrice:null,measureType:"unidade",packageSize:null,pricePerBase:null,unitsPerPackage:null,packageType:"unidade",innerUnitLabel:"",pricing,weightKg:null,tareKg:null,pricePerKg:null,barcode:"",aisle:"",store:"",specs:"",expiry:"",imageUrl:null,videoId:null,checked:false};}
 const baseLabel=t=>(t==="g"||t==="kg")?"kg":"L";
 function packageBase(type,size){ if(size==null||size<=0) return null; if(type==="g"||type==="ml") return size/1000; if(type==="kg"||type==="L") return size; return null; }
 function computePerBase(type,size,price){ const b=packageBase(type,size); return (b==null||price==null)?null:price/b; }
 function parseSizeText(text){ const m=String(text).trim().toLowerCase().match(/([\d.,]+)\s*(kg|g|ml|l)\b/); if(!m) return null; const a=parseDec(m[1]); if(a==null||a<=0) return null; return{measureType:m[2]==="l"?"L":m[2],packageSize:a}; }
 function initialState(){
   const cat=(name,items)=>({id:uid(),name,items:items.map(([n,p])=>newItem(n,p||"unit"))});
-  return {checkoutValue:null,budgetGoal:null,compareOptions:[],receiptCheck:null,categories:[
+  return {checkoutValue:null,budgetGoal:null,compareOptions:[],currentStore:"",stores:[],priceHistory:[],receiptCheck:null,categories:[
     cat("Higiene e limpeza",[["Papel higiênico"],["Papel toalha"],["Sabão para lavar roupa"],["Detergente"],["Água sanitária"]]),
     cat("Descartáveis",[["Prato descartável"]]),
     cat("Mercearia",[["Arroz"],["Farinha"],["Macarrão"],["Batata palha"],["Lata de milho"],["Azeitona"],["Creme de cebola"]]),
@@ -138,8 +139,11 @@ try{ state = JSON.parse(localStorage.getItem(KEY)) || initialState(); }catch{ st
 if(state.budgetGoal===undefined) state.budgetGoal=null;
 if(!Array.isArray(state.compareOptions)) state.compareOptions=[];
 if(state.receiptCheck===undefined) state.receiptCheck=null;
-for(const c of state.categories) for(const i of c.items){ i.measureType=i.measureType||"unidade"; if(i.packageSize===undefined)i.packageSize=null; if(i.pricePerBase===undefined)i.pricePerBase=null; if(i.specs===undefined)i.specs=""; if(i.unitsPerPackage===undefined)i.unitsPerPackage=null; if(!i.packageType)i.packageType="unidade"; if(i.innerUnitLabel===undefined)i.innerUnitLabel=""; }
-let onlyMissing=false, expandedId=null, checkoutOpen=false, confirmDelete=null, scanTarget=null;
+if(state.currentStore===undefined) state.currentStore="";
+if(!Array.isArray(state.stores)) state.stores=[];
+if(!Array.isArray(state.priceHistory)) state.priceHistory=[];
+for(const c of state.categories) for(const i of c.items){ i.measureType=i.measureType||"unidade"; if(i.packageSize===undefined)i.packageSize=null; if(i.pricePerBase===undefined)i.pricePerBase=null; if(i.specs===undefined)i.specs=""; if(i.unitsPerPackage===undefined)i.unitsPerPackage=null; if(!i.packageType)i.packageType="unidade"; if(i.innerUnitLabel===undefined)i.innerUnitLabel=""; if(i.store===undefined)i.store=""; }
+let onlyMissing=false, expandedId=null, editingId=null, checkoutOpen=false, confirmDelete=null, scanTarget=null;
 
 function save(){ try{ localStorage.setItem(KEY,JSON.stringify(state)); }catch{} }
 function findItem(catId,itemId){ const c=state.categories.find(c=>c.id===catId); return c?c.items.find(i=>i.id===itemId):null; }
@@ -164,6 +168,41 @@ function packageDescription(i){ const t=effPkgType(i);
   if(t==="quilo") return "Venda por quilo"; if(t==="grama") return "Venda por grama";
   return (i.unitsPerPackage!=null&&i.unitsPerPackage>0)?`${pkgLabel(t)} com ${i.unitsPerPackage} ${innerLabel(i)}`:pkgLabel(t); }
 
+// Loja/origem + histórico de preços por produto e loja.
+function normalizeKeyText(t){ return String(t||"").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/[^a-z0-9 ]/g," ").replace(/\s+/g," ").trim(); }
+function productKeyOf(o){ const code=String(o.barcode||"").replace(/\D/g,"");
+  return code.length>=8?"cod:"+code:"nome:"+normalizeKeyText((o.brand||"")+" "+o.name+" "+(o.size||"")); }
+function comparableOf(i){ const cpu=costPerUnit(i);
+  if(cpu!=null) return{value:cpu,kind:"unidade-interna",label:"por "+innerSingular(i)};
+  if(i.pricePerBase!=null&&i.measureType!=="unidade") return{value:i.pricePerBase,kind:"base-"+baseLabel(i.measureType),label:"por "+baseLabel(i.measureType)};
+  if(i.pricing==="weight"&&i.pricePerKg!=null) return{value:i.pricePerKg,kind:"base-kg",label:"por kg"};
+  if(i.unitPrice!=null) return{value:i.unitPrice,kind:"embalagem",label:"por "+pkgCount(effPkgType(i),1)};
+  return null; }
+function recordPrice(item,storeOverride){
+  const store=String(storeOverride||item.store||state.currentStore||"").trim();
+  const comparable=comparableOf(item);
+  if(!store||!comparable||!item.name.trim()) return false;
+  const productKey=productKeyOf(item);
+  const last=[...state.priceHistory].reverse().find(e=>e.productKey===productKey&&normalizeKeyText(e.store)===normalizeKeyText(store));
+  if(last&&last.comparable!=null&&Math.abs(last.comparable-comparable.value)<0.0005
+     &&new Date(last.at).toDateString()===new Date().toDateString()) return false;
+  state.priceHistory.push({id:uid(),at:Date.now(),store,productKey,name:item.name,brand:item.brand||"",
+    barcode:item.barcode||"",size:item.size||"",pricing:item.pricing,unitPrice:item.unitPrice,
+    pricePerKg:item.pricePerKg,comparable:comparable.value,comparableKind:comparable.kind,comparableLabel:comparable.label});
+  if(state.priceHistory.length>2000) state.priceHistory=state.priceHistory.slice(-2000);
+  if(!state.stores.some(x=>normalizeKeyText(x)===normalizeKeyText(store))) state.stores=[...state.stores,store].slice(-50);
+  return true;
+}
+function historyForItem(item){ const key=productKeyOf(item);
+  return state.priceHistory.filter(e=>e.productKey===key).sort((a,b)=>b.at-a.at); }
+function latestPerStore(entries){ if(!entries.length) return [];
+  const kind=entries[0].comparableKind, byStore=new Map();
+  for(const e of entries){ if(e.comparable==null||e.comparableKind!==kind) continue;
+    const k=normalizeKeyText(e.store); if(!byStore.has(k)) byStore.set(k,e); }
+  return [...byStore.values()].sort((a,b)=>a.comparable-b.comparable); }
+function toggleItem(item){ item.checked=!item.checked;
+  if(item.checked){ if(state.currentStore.trim()) item.store=state.currentStore.trim(); recordPrice(item); } }
+
 function totals(){ let total=0,picked=0,pickedSum=0,estimated=0;
   for(const c of state.categories) for(const i of c.items){ total++; estimated+=subtotal(i);
     if(i.checked){picked++;pickedSum+=subtotal(i);} }
@@ -177,9 +216,20 @@ function render(){
     <div style="font-size:24px;font-weight:700;color:var(--accent)">${pct}%</div></div>
     <div class="bar"><div style="width:${pct}%"></div></div>
     <button class="btn primary" data-act="scanTop" type="button" style="width:100%;min-height:64px;font-size:20px;margin:12px 0">▦ Escanear produto</button>
+    <div style="background:var(--surface);border-radius:16px;padding:12px 16px;margin-bottom:12px">
+      <label><span>Loja atual (origem da compra)</span>
+        <input id="currentStoreInput" placeholder="Ex.: Assaí, mercantil do bairro…" aria-label="Loja atual, origem da compra"
+          value="${esc(state.currentStore||"")}" style="font-size:18px;font-weight:600"></label>
+      ${state.stores.length?`<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">${state.stores.map(store=>
+        `<button class="pill ${normalizeKeyText(state.currentStore)===normalizeKeyText(store)?"on":""}" data-act="storeChip" data-v="${esc(store)}" type="button">${esc(store)}</button>`).join("")}</div>`:""}
+      <p class="dim" style="font-size:14px;margin:6px 0 0">${state.currentStore.trim()
+        ?`Produtos pegos agora ficam registrados em “${esc(state.currentStore.trim())}”, com preço no histórico para comparar entre lojas.`
+        :"Informe onde você está comprando: os produtos pegos ganham origem e o preço entra no histórico por loja."}</p>
+    </div>
     <div style="display:flex;gap:8px;flex-wrap:wrap">
       <button class="pill ${onlyMissing?"on":""}" data-act="onlyMissing" type="button">Só o que falta</button>
       <button class="pill" data-act="compare" type="button">Comparador de custo unitário</button>
+      <button class="pill" data-act="prices" type="button">Preços por loja</button>
       <button class="pill" data-act="receipt" type="button">Confere da nota fiscal</button>
       <button class="pill" data-act="uncheckAll" type="button">Desmarcar todos (nova compra)</button>
     </div></section>`;
@@ -196,27 +246,22 @@ function render(){
     if(!visible.length) h+=`<li style="padding:16px" class="dim">${onlyMissing?"Tudo pego nesta categoria.":"Nenhum item aqui ainda."}</li>`;
     for(const item of visible){
       const exp=expiryNote(item.expiry);
-      const sizeLabel=(item.packageSize!=null&&item.measureType!=="unidade")?`${decText(item.packageSize,item.packageSize%1===0?0:3)} ${item.measureType}`:item.size;
-      const meta=[item.aisle?"📍 "+item.aisle:"",item.brand,sizeLabel,(item.pricePerBase!=null&&item.measureType!=="unidade")?`${money(item.pricePerBase)}/${baseLabel(item.measureType)}`:"",(effPkgType(item)!=="unidade"||(item.unitsPerPackage||0)>0)?packageDescription(item):"",costPerUnit(item)!=null?`custo unitário ${unitCost(costPerUnit(item))} por ${innerSingular(item)}`:"",
-        item.pricing==="weight"
-          ? (item.weightKg!=null&&item.pricePerKg!=null?`${decText(item.weightKg,3)} kg × ${money(item.pricePerKg)}/kg`:"por peso")
-          : (item.unitPrice!=null?`${item.qty} ${pkgCount(effPkgType(item),item.qty)} × ${money(item.unitPrice)}`:(item.qty>1?item.qty+" "+pkgPlural(effPkgType(item)):""))
-      ].filter(Boolean).join(" · ");
+      const compactMeta=[item.store?"🏪 "+item.store:"",
+        item.pricing==="weight"?(item.weightKg!=null?decText(item.weightKg,3)+" kg":"por peso"):(item.qty>1?item.qty+" "+pkgPlural(effPkgType(item)):""),
+        exp&&exp.warn?exp.text:""].filter(Boolean).join(" · ");
       h+=`<li class="${item.checked?"done":""}"><div class="row">
         <button class="check ${item.checked?"on":""}" data-act="toggle" data-cat="${cat.id}" data-id="${item.id}" type="button"
           role="checkbox" aria-checked="${item.checked}" aria-label="${item.checked?"Desmarcar":"Marcar como pego"} ${esc(item.name)}">✓</button>
         ${item.imageUrl?`<img class="thumb" src="${esc(item.imageUrl)}" alt="" loading="lazy">`:""}
-        <button class="grow" data-act="detail" data-cat="${cat.id}" data-id="${item.id}" type="button" aria-label="Ver detalhe de ${esc(item.name)}">
-          <span class="name">${esc(item.name)}</span>${meta?`<span class="meta">${esc(meta)}</span>`:""}
-          ${exp?`<span class="badge ${exp.status}">${esc(exp.text)}</span>`:""}
+        <button class="grow" data-act="expand" data-cat="${cat.id}" data-id="${item.id}" type="button"
+          aria-expanded="${expandedId===item.id}" aria-label="${expandedId===item.id?"Recolher":"Ver informações de"} ${esc(item.name)}">
+          <span class="name">${esc(item.name)}</span>
+          <span class="meta">${esc(compactMeta||"Toque para ver informações")}</span>
         </button>
         <div class="sub"><b style="${item.checked?"":"color:var(--dim)"}">${hasPrice(item)?money(subtotal(item)):"—"}</b>
           <span>${item.checked?"no carrinho":"subtotal"}</span></div>
-        <div style="display:flex;flex-direction:column">
-          <button class="iconbtn" data-act="expand" data-id="${item.id}" type="button" aria-label="Editar ${esc(item.name)}">✎</button>
-          <button class="iconbtn" data-act="askDeleteItem" data-id="${item.id}" type="button" aria-label="Excluir ${esc(item.name)}" style="color:var(--danger)">🗑</button>
-        </div>
-      </div>${expandedId===item.id?editorHtml(cat,item):""}</li>`;
+        <span aria-hidden="true" style="color:var(--dim);${expandedId===item.id?"transform:rotate(180deg)":""}">▾</span>
+      </div>${expandedId===item.id?infoHtml(cat,item):""}${editingId===item.id?editorHtml(cat,item):""}</li>`;
     }
     h+=`</ul><form class="addrow" data-add="${cat.id}">
       <input name="name" placeholder="Adicionar em ${esc(cat.name)}…" aria-label="Novo item em ${esc(cat.name)}">
@@ -260,6 +305,61 @@ function render(){
   bind();
 }
 
+function infoHtml(cat,item){
+  const exp=expiryNote(item.expiry);
+  const ranked=latestPerStore(historyForItem(item));
+  const best=ranked[0]||null, comparable=comparableOf(item);
+  const canRecord=Boolean((state.currentStore.trim()||(item.store||"").trim())&&comparable);
+  const rows=[["Categoria",cat.name],["Marca",item.brand||"—"],["Loja / origem",item.store||"—"],
+    ["Embalagem",packageDescription(item)]];
+  if(item.pricing==="weight"){
+    rows.push(["Peso",item.weightKg!=null?decText(item.weightKg,3)+" kg":"—"],
+      ["Preço por kg",item.pricePerKg!=null?money(item.pricePerKg):"—"]);
+  }else{
+    rows.push(["Quantidade ("+pkgPlural(effPkgType(item))+")",String(item.qty)],
+      ["Preço da embalagem",item.unitPrice!=null?money(item.unitPrice):"—"]);
+    if((item.unitsPerPackage||0)>0){
+      rows.push(["Unidades dentro",item.unitsPerPackage+" "+innerLabel(item)],
+        ["Custo de cada "+innerSingular(item),costPerUnit(item)!=null?money(item.unitPrice)+" ÷ "+item.unitsPerPackage+" = "+unitCost(costPerUnit(item)):"—"]);
+    }
+    if(item.pricePerBase!=null&&item.measureType!=="unidade")
+      rows.push(["Preço por "+baseLabel(item.measureType),money(item.pricePerBase)]);
+  }
+  if(item.size) rows.push(["Tamanho",item.size]);
+  rows.push(["Corredor / localização",item.aisle||"—"],["Loja / origem",item.store||"—"],["Código de barras",item.barcode||"—"],
+    ["Validade",exp?exp.text:"—"]);
+  if(item.specs) rows.push(["Especificações",item.specs]);
+  rows.push(["Situação",item.checked?"No carrinho ✓":"Ainda falta pegar"]);
+  return `<div class="editor">
+    <div style="background:var(--surface);border-radius:16px;padding:4px 16px">
+      ${rows.map(([l,v])=>`<div style="display:flex;justify-content:space-between;gap:16px;padding:8px 0;border-bottom:1px solid var(--border)">
+        <span class="dim" style="font-size:14px">${esc(l)}</span><b style="text-align:right">${esc(v)}</b></div>`).join("")}
+      <div style="display:flex;justify-content:space-between;padding:8px 0"><b>Subtotal do item</b>
+        <b style="font-size:18px">${hasPrice(item)?money(subtotal(item)):"Sem preço"}</b></div>
+    </div>
+    ${ranked.length?`<div style="background:var(--surface);border-radius:16px;padding:12px 16px;margin-top:12px">
+      <b>Preço deste produto por loja</b>
+      ${ranked.map((e,idx)=>`<div style="display:flex;justify-content:space-between;gap:12px;padding:6px 0">
+        <span>${idx+1}º · ${esc(e.store)}${idx===0&&ranked.length>1?' <span class="badge ok">MAIS EM CONTA</span>':""}
+          <span class="meta">${new Date(e.at).toLocaleDateString("pt-BR")}</span></span>
+        <b>${e.comparable!=null?unitCost(e.comparable)+" "+esc(e.comparableLabel):"—"}</b></div>`).join("")}
+      ${best&&comparable&&best.comparable!=null&&comparable.value>best.comparable+0.0005
+        ?`<p style="color:var(--warn);font-weight:600;margin:4px 0 0">Aqui está ${money(comparable.value-best.comparable)} ${esc(comparable.label)} mais caro que em ${esc(best.store)}.</p>`:""}
+    </div>`:""}
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">
+      <button class="pill" type="button" data-act="editToggle" data-id="${item.id}" aria-expanded="${editingId===item.id}" aria-label="${editingId===item.id?"Fechar edição de":"Editar"} ${esc(item.name)}">✎ ${editingId===item.id?"Fechar edição":"Editar"}</button>
+      <button class="pill" type="button" data-act="detail" data-cat="${cat.id}" data-id="${item.id}" aria-label="Ver detalhe de ${esc(item.name)}">Foto e detalhe</button>
+      <button class="pill" type="button" data-act="scanItem" data-cat="${cat.id}" data-id="${item.id}">▦ Escanear</button>
+      <button class="pill" type="button" data-act="recordPrice" data-cat="${cat.id}" data-id="${item.id}" ${canRecord?"":"disabled style=\"opacity:.5\""} aria-label="Registrar preço de ${esc(item.name)} na loja atual">Registrar preço${state.currentStore.trim()?" em "+esc(state.currentStore.trim()):" na loja"}</button>
+      ${confirmDelete===item.id
+        ?`<button class="dangerbg" type="button" data-act="deleteItem" data-cat="${cat.id}" data-id="${item.id}">Excluir “${esc(item.name)}”?</button>`
+        :`<button class="danger" type="button" data-act="askDelete" data-id="${item.id}" aria-label="Excluir ${esc(item.name)}">🗑 Excluir</button>`}
+    </div>
+    ${canRecord?"":'<p class="dim" style="font-size:14px">Para registrar no histórico: informe a loja atual (topo da lista) e o preço do produto.</p>'}
+  </div>`;
+}
+
+
 function editorHtml(cat,item){
   const field=(label,inner,full)=>`<label class="${full?"full":""}"><span>${label}</span>${inner}</label>`;
   const text=(f,val,ph,type="text")=>`<input data-field="${f}" data-cat="${cat.id}" data-id="${item.id}" type="${type}" value="${esc(val)}" placeholder="${ph||""}" aria-label="${f}">`;
@@ -300,6 +400,7 @@ function editorHtml(cat,item){
   <div class="grid" style="margin-top:12px">
     <label><span>Validade</span>${text("expiry",item.expiry,"","date")}${expiryBadge(item.expiry)}</label>
     ${field("Corredor / localização",text("aisle",item.aisle||"","Ex.: Corredor 3"))}
+    ${field("Loja / origem",text("store",item.store||"","Ex.: Assaí"))}
     ${field("Especificações",text("specs",item.specs||"","Conteúdo, embalagem, categoria…"),true)}
     ${field("Código de barras",text("barcode",item.barcode,"Sem código"))}
   </div>
@@ -321,20 +422,33 @@ function bind(){
     else if(act==="receipt"){ openReceipt(); return; }
     else if(act==="onlyMissing") onlyMissing=!onlyMissing;
     else if(act==="uncheckAll"){ for(const c of state.categories) for(const i of c.items) i.checked=false; state.checkoutValue=null; }
-    else if(act==="toggle"){ const i=findItem(cat,id); if(i) i.checked=!i.checked; }
+    else if(act==="toggle"){ const i=findItem(cat,id); if(i) toggleItem(i); }
     else if(act==="expand") expandedId=expandedId===id?null:id;
+    else if(act==="editToggle"){ editingId=editingId===id?null:id; expandedId=id; }
+    else if(act==="prices"){ openPrices(); return; }
+    else if(act==="storeChip") state.currentStore=v||"";
+    else if(act==="recordPrice"){ const i=findItem(cat,id); if(i){ if(state.currentStore.trim()) i.store=state.currentStore.trim(); recordPrice(i); } }
     else if(act==="detail"){ openDetail(cat,id); return; }
     else if(act==="pricing"){ const i=findItem(cat,id); if(i) i.pricing=v; }
     else if(act==="qty"){ const i=findItem(cat,id); if(i) i.qty=Math.max(1,i.qty+Number(d)); }
     else if(act==="askDelete") confirmDelete=id;
     else if(act==="askDeleteItem"){ confirmDelete=id; expandedId=id; }
-    else if(act==="deleteItem"){ const c=state.categories.find(c=>c.id===cat); if(c) c.items=c.items.filter(i=>i.id!==id); confirmDelete=null; expandedId=null; }
+    else if(act==="deleteItem"){ const c=state.categories.find(c=>c.id===cat); if(c) c.items=c.items.filter(i=>i.id!==id); confirmDelete=null; expandedId=null; editingId=null; }
     else if(act==="deleteCat"){ state.categories=state.categories.filter(c=>c.id!==cat); confirmDelete=null; }
     else if(act==="renameCat"){ const c=state.categories.find(c=>c.id===cat); const name=prompt("Nome da categoria",c?c.name:"");
       if(c&&name&&name.trim()) c.name=name.trim(); }
     else if(act==="scanItem"){ scanTarget={catId:cat,itemId:id}; openScanner(); return; }
     save(); render();
   });
+  const storeInput=document.getElementById("currentStoreInput");
+  if(storeInput){
+    storeInput.addEventListener("input",()=>{ state.currentStore=storeInput.value; save(); });
+    storeInput.addEventListener("change",()=>{
+      const v=state.currentStore.trim(); state.currentStore=v;
+      if(v&&!state.stores.some(x=>normalizeKeyText(x)===normalizeKeyText(v))) state.stores=[...state.stores,v].slice(-50);
+      save(); render();
+    });
+  }
   document.querySelectorAll("[data-field]").forEach(el=>el.onchange=()=>{
     const i=findItem(el.dataset.cat,el.dataset.id); if(!i) return;
     i[el.dataset.field]=el.dataset.field==="barcode"?el.value.replace(/\D/g,""):el.value;
@@ -1098,12 +1212,14 @@ function showConfirm(code,lookup,loading){
       if(photoInitial&&photoInitial.imageUrl) i.imageUrl=photoInitial.imageUrl;
       if(photoInitial&&photoInitial.videoId) i.videoId=photoInitial.videoId;
       else if(lookup&&lookup.imageUrl) i.imageUrl=lookup.imageUrl;
-      i.checked=true; };
-    if(mode==="existing"&&target) apply(target);
-    else if(mode==="existing"&&existing) apply(existing.item);
+      i.checked=true;
+      if(state.currentStore.trim()) i.store=state.currentStore.trim();
+      return i; };
+    if(mode==="existing"&&target) recordPrice(apply(target));
+    else if(mode==="existing"&&existing) recordPrice(apply(existing.item));
     else{ const suggested=suggestCategoryId(String(fd.get("name")||""));
       const cat=state.categories.find(c=>c.id===(suggested||fd.get("category")))||state.categories[0];
-      const item=newItem(name||"Produto"); apply(item); cat.items.push(item); }
+      const item=newItem(name||"Produto"); apply(item); cat.items.push(item); recordPrice(item); }
     modal.style.display="none"; scanTarget=null; save(); render();
   };
 }
@@ -1172,9 +1288,9 @@ function openDetail(catId,itemId){
   if(item.videoId) loadVideoUrl(item.videoId).then(url=>{
     const v=document.getElementById("detailVideo"); if(v&&url) v.src=url; });
   document.getElementById("detailClose").onclick=()=>{ modal.style.display="none"; detailRef=null; };
-  document.getElementById("detailToggle").onclick=()=>{ item.checked=!item.checked; save(); render(); openDetail(catId,itemId); };
+  document.getElementById("detailToggle").onclick=()=>{ toggleItem(item); save(); render(); openDetail(catId,itemId); };
   document.getElementById("detailScan").onclick=()=>{ modal.style.display="none"; detailRef=null; scanTarget={catId,itemId}; openScanner(); };
-  document.getElementById("detailEdit").onclick=()=>{ modal.style.display="none"; detailRef=null; expandedId=itemId; render();
+  document.getElementById("detailEdit").onclick=()=>{ modal.style.display="none"; detailRef=null; expandedId=itemId; editingId=itemId; render();
     document.querySelector(`[data-act="expand"][data-id="${itemId}"]`)?.scrollIntoView({block:"center"}); };
   const delBtn=document.getElementById("detailDelete");
   delBtn.onclick=()=>{
@@ -1196,7 +1312,7 @@ function openSummary(){
   const goal=state.budgetGoal, remaining=goal!=null?goal-total:null;
   const goalPct=goal!=null&&goal>0?Math.min(100,Math.round(total/goal*100)):0;
   const inner=({c,i})=>`${i.imageUrl?`<img class="thumb" src="${esc(i.imageUrl)}" alt="">`:""}
-    <div class="grow"><span class="name">${esc(i.name)}</span><span class="meta">${esc(c.name)}${
+    <div class="grow"><span class="name">${esc(i.name)}</span><span class="meta">${esc(c.name)}${i.store?" · 🏪 "+esc(i.store):""}${
       i.pricing==="weight"?(i.weightKg!=null&&i.pricePerKg!=null?` · ${decText(i.weightKg,3)} kg × ${money(i.pricePerKg)}/kg`:" · por peso")
       :(i.unitPrice!=null?` · ${i.qty} ${pkgPlural(effPkgType(i))} × ${money(i.unitPrice)}`:"")}${effPkgType(i)!=="unidade"||(i.unitsPerPackage||0)>0?" · "+packageDescription(i):""}${costPerUnit(i)!=null?` · custo unitário ${unitCost(costPerUnit(i))} por ${innerSingular(i)}`:""}</span>${expiryBadge(i.expiry)}</div>
     <div class="sub"><b>${hasPrice(i)?money(subtotal(i)):"—"}</b></div>`;
@@ -1228,6 +1344,14 @@ function openSummary(){
       :`<p class="dim" style="background:var(--surface);border-radius:16px;padding:24px;text-align:center">Nada pego ainda. Marque os itens conforme colocar no carrinho.</p>`}
     <div style="background:var(--surface);border-radius:16px;padding:16px;margin-top:16px">
       <div style="display:flex;justify-content:space-between;align-items:center"><b>Subtotal (${picked.length} itens pegos)</b><b style="font-size:24px">${money(total)}</b></div>
+      ${(()=>{ const byStore=new Map();
+        for(const {i} of picked){ const store=(i.store||"").trim()||"Sem loja informada";
+          const cur=byStore.get(store)||{count:0,total:0}; cur.count++; cur.total+=subtotal(i); byStore.set(store,cur); }
+        return byStore.size?`<div style="border-top:1px solid var(--border);margin-top:8px;padding-top:8px">
+          <p class="dim" style="font-size:14px;font-weight:700;margin:0">Por loja / origem</p>
+          ${[...byStore.entries()].map(([store,v])=>`<div style="display:flex;justify-content:space-between">
+            <span>🏪 ${esc(store)} (${v.count} ${v.count===1?"item":"itens"})</span><b>${money(v.total)}</b></div>`).join("")}
+        </div>`:""; })()}
       ${diff!=null?`<p style="text-align:right;font-weight:600">Caixa ${money(state.checkoutValue)} · ${Math.abs(diff)<0.005?"bateu certinho ✓":diff>0?money(diff)+" a mais":money(-diff)+" a menos"}</p>`:""}
     </div>
     ${missing.length?`<div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;margin-top:16px">
@@ -1249,6 +1373,53 @@ function openSummary(){
     openScanner();
   });
 }
+
+let pricesQuery="", pricesConfirmClear=false;
+function openPrices(){
+  const history=[...state.priceHistory].sort((a,b)=>b.at-a.at);
+  const groups=new Map();
+  for(const e of history){ const list=groups.get(e.productKey)||[]; list.push(e); groups.set(e.productKey,list); }
+  const q=normalizeKeyText(pricesQuery);
+  const products=[...groups.values()]
+    .filter(entries=>!q||normalizeKeyText((entries[0].brand||"")+" "+entries[0].name).includes(q))
+    .sort((a,b)=>b[0].at-a[0].at);
+  document.getElementById("pricesInner").innerHTML=`
+    <div style="display:flex;justify-content:space-between;align-items:center">
+      <h2 style="margin:8px 0">Preços por loja</h2>
+      <button class="iconbtn" id="pricesClose" type="button" aria-label="Fechar preços por loja" style="background:var(--alt)">✕</button></div>
+    <p class="dim">Histórico do mesmo produto em cada loja (Assaí de manhã, outro mercantil à tarde…). O preço comparável é o custo por unidade interna, por kg/L ou da embalagem — a loja mais em conta vem primeiro, destacada.</p>
+    <input id="pricesSearch" placeholder="Buscar produto… (ex.: arroz)" aria-label="Buscar produto no histórico de preços" value="${esc(pricesQuery)}" style="width:100%">
+    ${products.length?products.map(entries=>{
+      const head=entries[0], ranked=latestPerStore(entries), best=ranked.length?ranked[0].comparable:null;
+      return `<section style="background:var(--surface);border-radius:16px;padding:16px;margin-top:16px" aria-label="Preços de ${esc(head.name)}">
+        <b style="font-size:18px">${esc(head.name)}${head.brand?' <span class="dim">· '+esc(head.brand)+"</span>":""}${head.size?' <span class="dim">· '+esc(head.size)+"</span>":""}</b>
+        ${ranked.map((e,idx)=>`<div style="display:flex;align-items:center;gap:12px;border-radius:12px;padding:8px 12px;margin-top:8px;background:${idx===0&&ranked.length>1?"var(--okbg)":"var(--alt)"}">
+          <div class="grow"><span class="name" style="white-space:normal">${idx+1}º · ${esc(e.store)}${idx===0&&ranked.length>1?' <span class="badge ok">MAIS EM CONTA</span>':""}</span>
+          <span class="meta">${e.unitPrice!=null?money(e.unitPrice)+" a embalagem · ":""}${new Date(e.at).toLocaleDateString("pt-BR")}${best!=null&&e.comparable!=null&&e.comparable>best?" · "+money(e.comparable-best)+" a mais "+esc(e.comparableLabel)+" que a melhor":""}</span></div>
+          <div class="sub"><b>${e.comparable!=null?unitCost(e.comparable):"—"}</b><span>${esc(e.comparableLabel)}</span></div>
+        </div>`).join("")}
+        <details style="margin-top:8px"><summary style="cursor:pointer;padding:8px 0;font-weight:600;color:var(--dim)">Histórico (${entries.length} ${entries.length===1?"registro":"registros"})</summary>
+          ${entries.map(e=>`<div style="display:flex;justify-content:space-between;gap:12px;padding:6px 0;border-bottom:1px solid var(--border);font-size:14px">
+            <span>${new Date(e.at).toLocaleString("pt-BR",{day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"})} · ${esc(e.store)}</span>
+            <b>${e.comparable!=null?unitCost(e.comparable)+" "+esc(e.comparableLabel):"—"}${e.unitPrice!=null?" · emb. "+money(e.unitPrice):""}</b></div>`).join("")}
+        </details>
+      </section>`;}).join("")
+    :`<p class="dim" style="background:var(--surface);border-radius:16px;padding:24px;text-align:center;margin-top:16px">Nenhum preço registrado ainda. Informe a loja atual na tela principal e marque produtos como pegos (ou escaneie): o preço entra aqui com a loja, e nas próximas compras dá para comparar onde está mais em conta.</p>`}
+    ${history.length?(pricesConfirmClear
+      ?'<button class="btn" id="pricesClear" type="button" style="width:100%;margin-top:16px;background:var(--danger);color:#fff">Confirmar: apagar todo o histórico de preços?</button>'
+      :'<button class="btn danger" id="pricesClear" type="button" style="width:100%;margin-top:16px;background:var(--alt)">Apagar histórico de preços</button>'):""}`;
+  document.getElementById("prices").style.display="block";
+  document.getElementById("pricesClose").onclick=()=>document.getElementById("prices").style.display="none";
+  const search=document.getElementById("pricesSearch");
+  search.addEventListener("input",()=>{ pricesQuery=search.value; openPrices();
+    const el=document.getElementById("pricesSearch"); el.focus(); el.setSelectionRange(el.value.length,el.value.length); });
+  const clear=document.getElementById("pricesClear");
+  if(clear) clear.onclick=()=>{
+    if(!pricesConfirmClear){ pricesConfirmClear=true; openPrices(); return; }
+    state.priceHistory=[]; pricesConfirmClear=false; save(); openPrices();
+  };
+}
+
 
 function openCompare(){
   const ranked=(state.compareOptions||[]).map(o=>({...o,perUnit:(o.price!=null&&o.units!=null&&o.units>0)?o.price/o.units:null}))
@@ -1448,6 +1619,12 @@ function saveReceipt(parsed,source,accessKey){
     openReceipt(); return;
   }
   state.receiptCheck={checkedAt:Date.now(),source,accessKey:accessKey||"",store:parsed.store||"",total:parsed.total,items:parsed.items};
+  if((parsed.store||"").trim()){
+    for(const r of parsed.items){ if(r.unitPrice==null) continue;
+      const pseudo=newItem(r.name); pseudo.unitPrice=r.unitPrice;
+      pseudo.barcode=String(r.code||"").replace(/\D/g,"").length>=12?r.code:"";
+      pseudo.store=parsed.store.trim(); recordPrice(pseudo,parsed.store.trim()); }
+  }
   receiptError=""; receiptFallback=null; save(); openReceipt();
 }
 async function fetchReceiptItems(url){
