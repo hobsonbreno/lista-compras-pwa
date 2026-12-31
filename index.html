@@ -423,6 +423,14 @@ function nameScore(name){
   const tokens=t.split(/\s+/).filter(Boolean);
   const single=tokens.filter(w=>w.replace(/[^a-zà-ú]/gi,"").length===1).length;
   const words=tokens.filter(w=>/[a-zà-ú]{3}/i.test(w)&&/[aeiouà-ú]/i.test(w)).length;
+  // Frase de preparo/instrução do verso nunca é nome do produto.
+  const lower=t.toLowerCase();
+  const funcWords=(lower.match(/\b(para|que|elas|eles|sejam|seja|com|sem|uma|umas|uns|dos|das|do|da|de|em|no|na|nos|nas|ao|aos|por|pelo|pela|como|quando|depois|antes|até|mais|muito)\b/g)||[]).length;
+  const verbs=/\b(adicione|adicionando|misture|misturando|coloque|colocando|deixe|deixando|leve|levando|retire|retirando|envolva|envolvidas?|envolvidos?|aqueça|aquecendo|ferva|fervendo|mexa|mexendo|bata|batendo|cozinhe|cozinhando|prepare|preparando|utilize|utilizando|consuma|armazene|conserve|agite|agitando|dissolva|despeje|acrescente)\b/i.test(t);
+  if(verbs) return -1;
+  if(tokens.length>5&&funcWords>=2) return -1;
+  if(tokens.length>4&&t===lower) return -1;
+  if(/^(para|como|adicione|misture|coloque|deixe|leve|retire|modo|preparo|instru)/i.test(t)) return -1;
   if(letters/t.length<0.55) return -1;
   if(symbols>2) return -1;
   if(words===0) return -1;
@@ -443,11 +451,16 @@ function parseShelfText(text){
     expiry=`${yy}-${dateMatch[2]}-${dateMatch[1]}`; }
   const aisleMatch=text.match(/corredor\s*([0-9]+[a-z]?)/i);
   if(aisleMatch) aisle="Corredor "+aisleMatch[1];
-  const sizeMatch=text.match(/\b(\d+(?:[.,]\d+)?\s*(?:kg|g|ml|l))\b/i);
+  const sizeMatches=[...text.matchAll(/\b(\d+(?:[.,]\d+)?\s*(?:kg|g|ml|l))\b/gi)]
+    .filter(m=>!/por\s*$/i.test(text.slice(Math.max(0,m.index-12),m.index))
+      &&!/nutricional|por[cç][aã]o/i.test(text.slice(Math.max(0,m.index-40),m.index+20)));
+  const sizeMatch=sizeMatches.sort((a,b)=>{
+    const val=x=>{const n=parseDec(x[1]);return /kg|l\b/i.test(x[1])?n*1000:n;};
+    return val(b)-val(a);})[0];
   if(sizeMatch) size=sizeMatch[1].replace(/\s+/g," ");
   // Nome: linha com letras e (idealmente) a gramatura, sem preço/validade.
   const candidates=lines.filter(l=>/[a-zà-ú]{3}/i.test(l)
-    &&!/R\$|corredor|validade|venc|pre[cç]o|unidade|varejo|atacado|tara|peso|total/i.test(l)
+    &&!/R\$|corredor|validade|venc|pre[cç]o|unidade|varejo|atacado|tara|peso|total|nutricional|ingredientes|modo de preparo|informa[cç][aã]o/i.test(l)
     &&!/^\d+[.,\d\s]*$/.test(l))
     .map(l=>({l:l.replace(/\s+/g," ").trim(),
       score:nameScore(l)+(/\d+\s*(kg|g|ml|l)\b/i.test(l)?15:0)+(l===l.toUpperCase()&&l.split(/\s+/).length<=4?12:0)}))
