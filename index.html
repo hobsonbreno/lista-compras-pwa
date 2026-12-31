@@ -162,6 +162,28 @@ if(!Array.isArray(state.stores)) state.stores=[];
 if(!Array.isArray(state.storeLocations)) state.storeLocations=[];
 if(!Array.isArray(state.priceHistory)) state.priceHistory=[];
 for(const c of state.categories) for(const i of c.items){ i.measureType=i.measureType||"unidade"; if(i.packageSize===undefined)i.packageSize=null; if(i.pricePerBase===undefined)i.pricePerBase=null; if(i.specs===undefined)i.specs=""; if(i.unitsPerPackage===undefined)i.unitsPerPackage=null; if(!i.packageType)i.packageType="unidade"; if(i.innerUnitLabel===undefined)i.innerUnitLabel=""; if(i.store===undefined)i.store=""; }
+if(state.discardedReceiptNotice===undefined) state.discardedReceiptNotice=false;
+// Relatorio guardado de leitura antiga lixo/OCR (loja impossivel ou
+// tributo/pagamento como item) e invalidado ao abrir, nao exibido como
+// divergencia. Loja lixo carimbada em item/historico tambem sai.
+(function sanitizeLoaded(){
+  const NON_ITEM=/valor total|subtotal|troco|desconto|trib|imposto|cartao|credito|debito|\bpix\b|dinheiro|pagamento|consumidor|chave de acesso|nfce|emissao|contingencia|pendente de autorizacao|obrigado|mastercard|\bvisa\b|fonte:? ibpt|valor aprox|protocolo|documento auxiliar|danfe|qtd\.? total|quantidade total|forma de pagamento/;
+  const plain=v=>String(v||"").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"");
+  const r=state.receiptCheck;
+  if(r){
+    const junkStore=(r.store||"").trim()!==""&&!isPlausibleStoreName(r.store);
+    const junkItem=(r.items||[]).some(i=>NON_ITEM.test(plain(i.name)));
+    if(junkStore||junkItem||!(r.items||[]).length){
+      state.receiptCheck=null; state.discardedReceiptNotice=true;
+    }
+  }
+  if((state.currentStore||"").trim()&&!isPlausibleStoreName(state.currentStore)) state.currentStore="";
+  state.stores=(state.stores||[]).filter(x=>isPlausibleStoreName(x));
+  state.storeLocations=(state.storeLocations||[]).filter(l=>isPlausibleStoreName(l.store));
+  state.priceHistory=(state.priceHistory||[]).filter(e=>isPlausibleStoreName(e.store));
+  for(const c of state.categories) for(const i of c.items)
+    if((i.store||"").trim()&&!isPlausibleStoreName(i.store)) i.store="";
+})();
 let onlyMissing=false, expandedId=null, editingId=null, checkoutOpen=false, confirmDelete=null, scanTarget=null;
 let geoMsg="", geoBusy=false, pendingGeo=null, shareMsg="";
 let geoDenied=false, geoLive=false, geoWatchId=null, geoLastFetch=null;
@@ -192,6 +214,9 @@ function isPlausibleStoreName(raw){
   const tokens=norm.split(" ").filter(Boolean);
   if(tokens.some(t=>t.length>=5&&!/[aeiou]/.test(t))) return false;
   if(tokens.filter(t=>t.length===1).length>1) return false;
+  // OCR trocou letra: palavra unica caixa alta longa com 3+ consoantes
+  // juntas (ex.: VALPARATSO, "RTS") e lixo.
+  if(tokens.length===1&&name===name.toUpperCase()&&tokens[0].length>=8&&(/[^aeiou]{3,}/.test(tokens[0])||/ts[ao]$/.test(tokens[0]))) return false;
   return true;
 }
 function editDistance(a,b){
@@ -1971,24 +1996,38 @@ function parseReceiptText(text){
   // (cabecalho Item/Codigo/Descricao ate VALOR TOTAL) para imposto e
   // pagamento nao virarem item falso.
   const MONEY=String.raw`(?:\d{1,3}(?:\.\d{3})*,\d{2}|\d+\.\d{2}|\d+,\d{2})`;
-  const danfe=new RegExp(String.raw`^(?:(\d{1,3})\s+)?(?:(\d{6,14})\s+)?(.+?)\s+(\d+(?:[.,]\d{1,3})?)\s*(UNID|UND|UN|UM|KG|G|L|ML|PC|CX|PCT)?\.?\s*[xX×*]\s*(?:R\$\s*)?(${MONEY})(?:\s*\(\s*(?:R\$\s*)?${MONEY}\s*\))?(?:\s*=?\s*(?:R\$\s*)?(${MONEY}))?\s*$`,"i");
-  const noX=new RegExp(String.raw`^(?:(\d{1,3})\s+)?(?:(\d{6,14})\s+)?(.+?)\s+(\d+(?:[.,]\d{1,3})?)\s*(UNID|UND|UN|UM|KG|G|L|ML|PC|CX|PCT)\.?\s+(?:R\$\s*)?(${MONEY})(?:\s*\(\s*(?:R\$\s*)?${MONEY}\s*\))?(?:\s+(?:R\$\s*)?(${MONEY}))?\s*$`,"i");
+  const danfe=new RegExp(String.raw`^(?:(\d{1,3})\s+)?(?:([\dO]{6,14})\s+)?(.+?)\s+(\d+(?:[.,]\d{1,3})?)\s*(UNID|UND|UN|UM|KG|G|L|ML|PC|CX|PCT)?\.?\s*[xX×*]\s*(?:R\$\s*)?(${MONEY})(?:\s*\(\s*(?:R\$\s*)?${MONEY}\s*\))?(?:\s*=?\s*(?:R\$\s*)?(${MONEY}))?\s*$`,"i");
+  const noX=new RegExp(String.raw`^(?:(\d{1,3})\s+)?(?:([\dO]{6,14})\s+)?(.+?)\s+(\d+(?:[.,]\d{1,3})?)\s*(UNID|UND|UN|UM|KG|G|L|ML|PC|CX|PCT)\.?\s+(?:R\$\s*)?(${MONEY})(?:\s*\(\s*(?:R\$\s*)?${MONEY}\s*\))?(?:\s+(?:R\$\s*)?(${MONEY}))?\s*$`,"i");
   const NON_ITEM=/valor total|subtotal|troco|desconto|trib|imposto|cartao|credito|debito|\bpix\b|dinheiro|pagamento|consumidor|chave de acesso|nfce|emissao|contingencia|pendente de autorizacao|obrigado|mastercard|\bvisa\b|\belo\b|fonte:? ibpt|valor aprox|protocolo|documento auxiliar|danfe|qtd\.? total|quantidade total|forma de pagamento|autorizacao de uso/;
   const plain=v=>String(v||"").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"");
-  const lines=String(text||"").split(/\n+/).map(l=>l.trim()).filter(Boolean);
+  const rawLines=String(text||"").split(/\n+/).map(l=>l.trim()).filter(Boolean)
+    .map(l=>l.replace(/(\d)[.,]\s+(\d{2})\b/g,"$1,$2"));
+  const lines=[];
+  for(const line of rawLines){
+    if(/^(?:R\$\s*)?\d{1,3}(?:\.\d{3})*,\d{2}$/.test(line)&&lines.length)
+      lines[lines.length-1]=lines[lines.length-1]+" "+line;
+    else lines.push(line);
+  }
   const contingency=/contingencia|pendente de autorizacao/.test(plain(text));
   let total=null;
-  for(const line of lines){
-    if(/valor total|total r\$/.test(plain(line))){
-      const ms=[...line.matchAll(new RegExp(MONEY,"g"))];
+  for(let i=0;i<lines.length;i++){
+    const p=plain(lines[i]);
+    if(/(valor total|total r\$)/.test(p)&&!/(codigo|descricao|qtde)/.test(p)){
+      const ms=[...lines[i].matchAll(new RegExp(MONEY,"g"))];
       if(ms.length) total=parseDec(ms[ms.length-1][0]);
+      else{
+        const nm=[...(lines[i+1]||"").matchAll(new RegExp(MONEY,"g"))];
+        if(nm.length) total=parseDec(nm[nm.length-1][0]);
+      }
     }
   }
   const headerIdx=lines.findIndex(l=>{ const p=plain(l);
-    return /\bitem\b/.test(p)&&/(codigo|descricao|qtde|unid|vl\.? ?unit)/.test(p); });
+    return ["item","codigo","descricao","qtde","unid","unit"].filter(w=>p.includes(w)).length>=2; });
   let endIdx=lines.length;
-  if(headerIdx>=0) for(let i=headerIdx+1;i<lines.length;i++){
-    if(/valor total|qtd\.? total|quantidade total|forma de pagamento/.test(plain(lines[i]))){ endIdx=i; break; }
+  for(let i=(headerIdx>=0?headerIdx+1:0);i<lines.length;i++){
+    const p=plain(lines[i]);
+    if(/(valor total|qtd\.? total|quantidade total|forma de pagamento)/.test(p)
+      &&!/(codigo|descricao|qtde)/.test(p)){ endIdx=i; break; }
   }
   const items=[];
   for(let i=(headerIdx>=0?headerIdx+1:0);i<endIdx;i++){
@@ -2000,7 +2039,7 @@ function parseReceiptText(text){
       const qty=parseDec(m[4]), unitPrice=parseDec(m[6]);
       const tot=m[7]!=null?parseDec(m[7]):(qty!=null&&unitPrice!=null?qty*unitPrice:null);
       if(name.length>=3&&/[a-zà-ú]{2}/i.test(name)&&qty>0&&unitPrice!=null){
-        items.push({name:name.slice(0,200),code:(m[2]||"").slice(0,32),qty,unitPrice,total:tot});
+        items.push({name:name.slice(0,200),code:(m[2]||"").replace(/O/g,"0").slice(0,32),qty,unitPrice,total:tot});
         continue;
       }
     }
@@ -2023,7 +2062,11 @@ function parseReceiptText(text){
       store=line.slice(0,160); break;
     }
   }
-  return {store,total,items,contingency,accessKeyFound:extractAccessKey(text)};
+  const cleanItems=items.filter(i=>!NON_ITEM.test(plain(i.name)))
+    .filter((i,idx,arr)=>idx===0||JSON.stringify(i)!==JSON.stringify(arr[idx-1]));
+  const finalTotal=total!=null?total:(cleanItems.length
+    ?Math.round(cleanItems.reduce((sum,i)=>sum+(i.total||0),0)*100)/100:null);
+  return {store:isPlausibleStoreName(store)?store:"",total:finalTotal,items:cleanItems,contingency,accessKeyFound:extractAccessKey(text)};
 }
 function normalizeName(name){
   const stop=new Set(["de","da","do","das","dos","com","sem","un","und","kg","g","ml","l","pct","pc","cx","tipo","pet","brasil","original"]);
@@ -2121,6 +2164,7 @@ function saveReceipt(parsed,source,accessKey){
     receiptFallback={accessKey,officialUrl:SEFAZ_CE_URL}; openReceipt(); return;
   }
   state.receiptCheck={checkedAt:Date.now(),source,accessKey:accessKey||foundKey||"",contingency:!!parsed.contingency||accessKeyContingency(accessKey||foundKey||""),store:parsed.store||"",total:parsed.total,items:parsed.items};
+  state.discardedReceiptNotice=false;
   if((parsed.store||"").trim()&&isPlausibleStoreName(parsed.store)){
     const storeName=parsed.store.trim();
     for(const c of state.categories) for(const i of c.items)
@@ -2247,8 +2291,17 @@ function openReceipt(){
         </div>
       </div>`:""}
     </div>
+    ${state.discardedReceiptNotice&&!receipt?`
+    <div role="alert" style="background:var(--warnbg);color:var(--warn);border-radius:16px;padding:16px;margin-top:20px;font-weight:700">
+      <p style="margin:0">🧹 Relatório antigo descartado: a leitura anterior da nota tinha itens/loja lidos errados (lixo de OCR) e apontava divergências que não existiam. Tire a foto da nota de novo no Passo 3 que eu confiro com a leitura corrigida.</p>
+      <button type="button" id="receiptClearNotice" style="background:var(--surface);border:0;border-radius:12px;padding:10px 16px;font-weight:800;margin-top:8px;min-height:48px">Entendi, limpar este aviso</button>
+    </div>`:""}
     ${receipt&&report?`
-    <h3 style="margin:20px 0 8px">Relatório${receipt.store?" · "+esc(receipt.store):""}</h3>
+    <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;margin-top:20px">
+      <h3 style="margin:0">Relatório${receipt.store?" · "+esc(receipt.store):""}</h3>
+      <button type="button" id="receiptClear" aria-label="Limpar relatório do Confere"
+        style="background:var(--alt);border:0;border-radius:12px;padding:10px 16px;font-weight:800;color:var(--danger);min-height:44px">🗑 Limpar relatório</button>
+    </div>
     ${report.divergences.length===0
       ?`<p role="status" style="background:var(--okbg);color:var(--ok);border:2px solid var(--ok);border-radius:16px;padding:16px;text-align:center;font-size:20px;font-weight:800">✓ BATEU — a nota confere com sua lista</p>`
       :`<p role="alert" style="background:var(--accent);color:var(--on-accent);border-radius:16px;padding:16px;text-align:center;font-size:20px;font-weight:800">⚠ NÃO BATEU — ${report.divergences.length} ${report.divergences.length===1?"item divergente destacado":"itens divergentes destacados"} abaixo</p>`}
@@ -2293,6 +2346,11 @@ function openReceipt(){
     `:""}`;
   document.getElementById("receipt").style.display="block";
   document.getElementById("receiptClose").onclick=()=>document.getElementById("receipt").style.display="none";
+  const clearReceipt=()=>{ state.receiptCheck=null; state.discardedReceiptNotice=false; save(); openReceipt(); };
+  const clearBtn=document.getElementById("receiptClear");
+  if(clearBtn) clearBtn.onclick=clearReceipt;
+  const clearNotice=document.getElementById("receiptClearNotice");
+  if(clearNotice) clearNotice.onclick=clearReceipt;
   document.getElementById("receiptToCompare").onclick=()=>{ document.getElementById("receipt").style.display="none"; openCompare(); };
   document.getElementById("receiptScan").onclick=()=>{
     document.getElementById("receipt").style.display="none";
