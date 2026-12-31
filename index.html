@@ -8,8 +8,8 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <style>
-  :root{--bg:#f4f7f2;--surface:#fff;--alt:#eaf1e7;--text:#14231a;--dim:#5b6b60;--border:#d7e2d4;--accent:#15803d;--on-accent:#fff;--warn:#b45309;--warnbg:#fef3c7;--danger:#dc2626}
-  @media (prefers-color-scheme:dark){:root{--bg:#0d1510;--surface:#16211a;--alt:#1d2c22;--text:#ecf4ee;--dim:#9db3a4;--border:#2a3d30;--accent:#22c55e;--on-accent:#04150a;--warn:#fbbf24;--warnbg:#3a2c07;--danger:#f87171}}
+  :root{--bg:#f4f7f2;--surface:#fff;--alt:#eaf1e7;--text:#14231a;--dim:#5b6b60;--border:#d7e2d4;--accent:#15803d;--on-accent:#fff;--warn:#b45309;--warnbg:#fef3c7;--danger:#dc2626;--dangerbg:#fee2e2;--ok:#15803d;--okbg:#dcfce7}
+  @media (prefers-color-scheme:dark){:root{--bg:#0d1510;--surface:#16211a;--alt:#1d2c22;--text:#ecf4ee;--dim:#9db3a4;--border:#2a3d30;--accent:#22c55e;--on-accent:#04150a;--warn:#fbbf24;--warnbg:#3a2c07;--danger:#f87171;--dangerbg:#450a0a;--ok:#4ade80;--okbg:#052e16}}
   *{box-sizing:border-box} body{margin:0;font-family:system-ui,-apple-system,sans-serif;background:var(--bg);color:var(--text)}
   main{max-width:760px;margin:0 auto;padding:16px 16px 220px}
   button{font:inherit;min-height:44px;cursor:pointer;border:0;background:none;color:inherit}
@@ -29,6 +29,9 @@
   .done .name{color:var(--dim);text-decoration:line-through} .meta{display:block;color:var(--dim);font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .badge{display:inline-block;border-radius:99px;padding:2px 8px;font-size:12px;font-weight:600;background:var(--alt);color:var(--dim);margin-top:2px}
   .badge.warn{background:var(--warnbg);color:var(--warn)}
+  .badge.ok{background:var(--okbg);color:var(--ok);font-weight:700}
+  .badge.soon{background:var(--warnbg);color:var(--warn);font-weight:700}
+  .badge.expired{background:var(--dangerbg);color:var(--danger);font-weight:800}
   .sub{text-align:right;flex:none} .sub b{font-size:18px} .sub span{display:block;font-size:12px;color:var(--dim)}
   .editor{border-top:1px solid var(--border);background:var(--bg);padding:16px}
   .grid{display:grid;grid-template-columns:1fr 1fr;gap:12px} .full{grid-column:1/-1}
@@ -43,7 +46,7 @@
   footer{position:fixed;left:0;right:0;bottom:0;background:var(--surface);border-top:1px solid var(--border);padding-bottom:calc(env(safe-area-inset-bottom) + 56px);box-shadow:0 -4px 24px rgba(0,0,0,.08);z-index:10}
   .foot{max-width:760px;margin:0 auto;padding:12px 16px;display:flex;flex-wrap:wrap;align-items:center;gap:10px}
   .foot .total{flex:1 1 100%;min-width:0} .foot .total b{font-size:34px;display:block;white-space:nowrap;line-height:1.1}
-  .foot .btn{flex:1}
+  .foot .btn{flex:1;font-size:15px;padding:0 4px;min-width:0}
   .btn{border-radius:16px;padding:0 8px;height:56px;font-weight:800;font-size:16px;background:var(--alt)}
   .btn.primary{background:var(--accent);color:var(--on-accent)} .btn.on{background:var(--accent);color:var(--on-accent)}
   #checkout{max-width:760px;margin:0 auto;padding:12px 16px;border-bottom:1px solid var(--border);display:none}
@@ -64,6 +67,7 @@
     <div class="total"><span class="dim" id="footLabel"></span><b id="footTotal"></b><span id="footGoal" style="font-size:14px;font-weight:600"></span></div>
     <button class="btn" id="checkoutBtn" type="button">🛒 Caixa</button>
     <button class="btn" id="summaryBtn" type="button">☰ Resumo</button>
+    <button class="btn" id="compareBtn" type="button">Comparar</button>
     <button class="btn primary" id="scanBtn" type="button">▦ Escanear</button>
   </div>
 </footer>
@@ -92,6 +96,7 @@
 <div class="modal" id="confirm"><div class="inner" id="confirmInner"></div></div>
 <div class="modal" id="detail"><div class="inner" id="detailInner"></div></div>
 <div class="modal" id="summary"><div class="inner" id="summaryInner"></div></div>
+<div class="modal" id="compare"><div class="inner" id="compareInner"></div></div>
 
 <script src="https://cdn.jsdelivr.net/npm/@zxing/library@0.21.3/umd/index.min.js"></script>
 <script>
@@ -107,14 +112,14 @@ const decText=(n,d=2)=> n==null?"":n.toFixed(d).replace(".",",");
 const subtotal=i=> i.pricing==="weight"&&i.pricePerKg!=null ? (i.weightKg||0)*i.pricePerKg : i.qty*(i.unitPrice||0);
 const hasPrice=i=> i.unitPrice!=null||(i.weightKg!=null&&i.pricePerKg!=null);
 
-function newItem(name,pricing="unit"){return{id:uid(),name,brand:"",size:"",qty:1,unitPrice:null,measureType:"unidade",packageSize:null,pricePerBase:null,pricing,weightKg:null,tareKg:null,pricePerKg:null,barcode:"",aisle:"",specs:"",expiry:"",imageUrl:null,videoId:null,checked:false};}
+function newItem(name,pricing="unit"){return{id:uid(),name,brand:"",size:"",qty:1,unitPrice:null,measureType:"unidade",packageSize:null,pricePerBase:null,unitsPerPackage:null,pricing,weightKg:null,tareKg:null,pricePerKg:null,barcode:"",aisle:"",specs:"",expiry:"",imageUrl:null,videoId:null,checked:false};}
 const baseLabel=t=>(t==="g"||t==="kg")?"kg":"L";
 function packageBase(type,size){ if(size==null||size<=0) return null; if(type==="g"||type==="ml") return size/1000; if(type==="kg"||type==="L") return size; return null; }
 function computePerBase(type,size,price){ const b=packageBase(type,size); return (b==null||price==null)?null:price/b; }
 function parseSizeText(text){ const m=String(text).trim().toLowerCase().match(/([\d.,]+)\s*(kg|g|ml|l)\b/); if(!m) return null; const a=parseDec(m[1]); if(a==null||a<=0) return null; return{measureType:m[2]==="l"?"L":m[2],packageSize:a}; }
 function initialState(){
   const cat=(name,items)=>({id:uid(),name,items:items.map(([n,p])=>newItem(n,p||"unit"))});
-  return {checkoutValue:null,budgetGoal:null,categories:[
+  return {checkoutValue:null,budgetGoal:null,compareOptions:[],categories:[
     cat("Higiene e limpeza",[["Papel higiênico"],["Papel toalha"],["Sabão para lavar roupa"],["Detergente"],["Água sanitária"]]),
     cat("Descartáveis",[["Prato descartável"]]),
     cat("Mercearia",[["Arroz"],["Farinha"],["Macarrão"],["Batata palha"],["Lata de milho"],["Azeitona"],["Creme de cebola"]]),
@@ -128,7 +133,8 @@ function initialState(){
 let state;
 try{ state = JSON.parse(localStorage.getItem(KEY)) || initialState(); }catch{ state = initialState(); }
 if(state.budgetGoal===undefined) state.budgetGoal=null;
-for(const c of state.categories) for(const i of c.items){ i.measureType=i.measureType||"unidade"; if(i.packageSize===undefined)i.packageSize=null; if(i.pricePerBase===undefined)i.pricePerBase=null; if(i.specs===undefined)i.specs=""; }
+if(!Array.isArray(state.compareOptions)) state.compareOptions=[];
+for(const c of state.categories) for(const i of c.items){ i.measureType=i.measureType||"unidade"; if(i.packageSize===undefined)i.packageSize=null; if(i.pricePerBase===undefined)i.pricePerBase=null; if(i.specs===undefined)i.specs=""; if(i.unitsPerPackage===undefined)i.unitsPerPackage=null; }
 let onlyMissing=false, expandedId=null, checkoutOpen=false, confirmDelete=null, scanTarget=null;
 
 function save(){ try{ localStorage.setItem(KEY,JSON.stringify(state)); }catch{} }
@@ -136,8 +142,13 @@ function findItem(catId,itemId){ const c=state.categories.find(c=>c.id===catId);
 function expiryNote(expiry){ if(!expiry) return null; const [y,m,d]=expiry.split("-").map(Number);
   const date=new Date(y,m-1,d); if(isNaN(date)) return null; const today=new Date(); today.setHours(0,0,0,0);
   const days=Math.round((date-today)/864e5), label=date.toLocaleDateString("pt-BR");
-  if(days<0) return{text:"Venceu em "+label,warn:true}; if(days===0) return{text:"Vence hoje",warn:true};
-  if(days<=7) return{text:`Validade ${label} (${days}d)`,warn:true}; return{text:"Validade "+label,warn:false}; }
+  if(days<0) return{text:`VENCIDO há ${-days} ${-days===1?"dia":"dias"} (validade ${label})`,status:"expired",days,warn:true};
+  if(days===0) return{text:`⚠ Perto de vencer: vence HOJE (${label})`,status:"soon",days,warn:true};
+  if(days===1) return{text:`⚠ Perto de vencer: falta 1 dia (${label})`,status:"soon",days,warn:true};
+  if(days<=30) return{text:`⚠ Perto de vencer: faltam ${days} dias (${label})`,status:"soon",days,warn:true};
+  return{text:`Validade ${label} · faltam ${days} dias`,status:"ok",days,warn:false}; }
+function expiryBadge(expiry){ const e=expiryNote(expiry); return e?`<span class="badge ${e.status}">${esc(e.text)}</span>`:""; }
+function costPerUnit(i){ return (i.unitPrice!=null&&i.unitsPerPackage!=null&&i.unitsPerPackage>0)?i.unitPrice/i.unitsPerPackage:null; }
 
 function totals(){ let total=0,picked=0,pickedSum=0,estimated=0;
   for(const c of state.categories) for(const i of c.items){ total++; estimated+=subtotal(i);
@@ -154,6 +165,7 @@ function render(){
     <button class="btn primary" data-act="scanTop" type="button" style="width:100%;min-height:64px;font-size:20px;margin:12px 0">▦ Escanear produto</button>
     <div style="display:flex;gap:8px;flex-wrap:wrap">
       <button class="pill ${onlyMissing?"on":""}" data-act="onlyMissing" type="button">Só o que falta</button>
+      <button class="pill" data-act="compare" type="button">Comparador de custo unitário</button>
       <button class="pill" data-act="uncheckAll" type="button">Desmarcar todos (nova compra)</button>
     </div></section>`;
 
@@ -170,7 +182,7 @@ function render(){
     for(const item of visible){
       const exp=expiryNote(item.expiry);
       const pkgLabel=(item.packageSize!=null&&item.measureType!=="unidade")?`${decText(item.packageSize,item.packageSize%1===0?0:3)} ${item.measureType}`:item.size;
-      const meta=[item.aisle?"📍 "+item.aisle:"",item.brand,pkgLabel,(item.pricePerBase!=null&&item.measureType!=="unidade")?`${money(item.pricePerBase)}/${baseLabel(item.measureType)}`:"",
+      const meta=[item.aisle?"📍 "+item.aisle:"",item.brand,pkgLabel,(item.pricePerBase!=null&&item.measureType!=="unidade")?`${money(item.pricePerBase)}/${baseLabel(item.measureType)}`:"",costPerUnit(item)!=null?`${money(costPerUnit(item))}/unidade (${item.unitsPerPackage} no pacote)`:"",
         item.pricing==="weight"
           ? (item.weightKg!=null&&item.pricePerKg!=null?`${decText(item.weightKg,3)} kg × ${money(item.pricePerKg)}/kg`:"por peso")
           : (item.unitPrice!=null?`${item.qty} × ${money(item.unitPrice)}`:(item.qty>1?item.qty+" un.":""))
@@ -181,7 +193,7 @@ function render(){
         ${item.imageUrl?`<img class="thumb" src="${esc(item.imageUrl)}" alt="" loading="lazy">`:""}
         <button class="grow" data-act="detail" data-cat="${cat.id}" data-id="${item.id}" type="button" aria-label="Ver detalhe de ${esc(item.name)}">
           <span class="name">${esc(item.name)}</span>${meta?`<span class="meta">${esc(meta)}</span>`:""}
-          ${exp?`<span class="badge ${exp.warn?"warn":""}">${esc(exp.text)}</span>`:""}
+          ${exp?`<span class="badge ${exp.status}">${esc(exp.text)}</span>`:""}
         </button>
         <div class="sub"><b style="${item.checked?"":"color:var(--dim)"}">${hasPrice(item)?money(subtotal(item)):"—"}</b>
           <span>${item.checked?"no carrinho":"subtotal"}</span></div>
@@ -259,12 +271,14 @@ function editorHtml(cat,item){
         <b>${item.qty}</b>
         <button type="button" data-act="qty" data-d="1" data-cat="${cat.id}" data-id="${item.id}" aria-label="Aumentar quantidade">＋</button></div></div>
       ${field("Preço da embalagem (R$)",dec("unitPrice",item.unitPrice))}
+      ${field("Unidades no pacote (ex.: 10 pães)",dec("unitsPerPackage",item.unitsPerPackage,0))}
+      <p style="align-self:end;font-weight:700">${costPerUnit(item)!=null?"Custo por unidade: "+money(costPerUnit(item)):"Preço do pacote ÷ unidades = custo por unidade."}</p>
     </div>`
   :`<div class="grid">${field("Peso (kg)",dec("weightKg",item.weightKg,3))}${field("Tara (kg)",dec("tareKg",item.tareKg,3))}${field("Preço por kg (R$)",dec("pricePerKg",item.pricePerKg))}
     <label><span>Preço por grama (R$)</span><input data-dec="pricePerGram" data-cat="${cat.id}" data-id="${item.id}" inputmode="decimal" value="${item.pricePerKg==null?"":decText(item.pricePerKg/1000,4)}" placeholder="0,0000" aria-label="Preço por grama"></label>
     <p class="dim" style="align-self:end">${item.weightKg!=null?"= "+decText(item.weightKg*1000,0)+" g no carrinho":"Peso × preço por kg = valor do item."}</p></div>`}
   <div class="grid" style="margin-top:12px">
-    ${field("Validade",text("expiry",item.expiry,"","date"))}
+    <label><span>Validade</span>${text("expiry",item.expiry,"","date")}${expiryBadge(item.expiry)}</label>
     ${field("Corredor / localização",text("aisle",item.aisle||"","Ex.: Corredor 3"))}
     ${field("Especificações",text("specs",item.specs||"","Conteúdo, embalagem, categoria…"),true)}
     ${field("Código de barras",text("barcode",item.barcode,"Sem código"))}
@@ -283,6 +297,7 @@ function bind(){
   document.querySelectorAll("[data-act]").forEach(el=>el.onclick=()=>{
     const {act,cat,id,v,d}=el.dataset;
     if(act==="scanTop"){ scanTarget=null; openScanner(); return; }
+    else if(act==="compare"){ openCompare(); return; }
     else if(act==="onlyMissing") onlyMissing=!onlyMissing;
     else if(act==="uncheckAll"){ for(const c of state.categories) for(const i of c.items) i.checked=false; state.checkoutValue=null; }
     else if(act==="toggle"){ const i=findItem(cat,id); if(i) i.checked=!i.checked; }
@@ -816,7 +831,8 @@ function showConfirm(code,lookup,loading){
       <label><span>Marca</span><input name="brand" value="${esc(lookup&&lookup.brand?lookup.brand:(photoInitial?photoInitial.brand:""))}" placeholder="Marca"></label>
       <label><span>Quantidade / tamanho</span><input name="size" value="${esc(lookup&&lookup.size?lookup.size:(photoInitial?photoInitial.size:""))}" placeholder="Ex.: 2L, 500g"></label>
       <label><span>Preço da prateleira (R$)</span><input name="price" inputmode="decimal" placeholder="0,00" value="${photoInitial&&photoInitial.price!=null?decText(photoInitial.price,2):""}"></label>
-      <label><span>Validade</span><input name="expiry" type="date" value="${esc(scannedExpiry)}"></label>
+      <label><span>Validade</span><input name="expiry" type="date" value="${esc(scannedExpiry)}">${expiryBadge(scannedExpiry)}</label>
+      <label><span>Unidades no pacote (ex.: 10 pães)</span><input name="unitsPerPackage" inputmode="decimal" placeholder="Ex.: 10"></label>
       <label><span>Peso (kg ou g)</span><input name="weightKg" inputmode="decimal" placeholder="0,000" value="${photoInitial&&photoInitial.weightKg!=null?decText(photoInitial.weightKg,3):((parseScaleCode(code)||{}).weightKg!=null?decText(parseScaleCode(code).weightKg,3):"")}"></label>
       <label><span>Tara (kg)</span><input name="tareKg" inputmode="decimal" placeholder="0,000" value="${photoInitial&&photoInitial.tareKg!=null?decText(photoInitial.tareKg,3):""}"></label>
       <label><span>Preço por kg (R$)</span><input name="pricePerKg" inputmode="decimal" placeholder="0,00" value="${photoInitial&&photoInitial.pricePerKg!=null?decText(photoInitial.pricePerKg,2):""}"></label>
@@ -1027,6 +1043,7 @@ function showConfirm(code,lookup,loading){
       if(code) i.barcode=code; const aisle=String(fd.get("aisle")||"").trim(); if(aisle) i.aisle=aisle;
       const specs=String(fd.get("specs")||"").trim(); if(specs) i.specs=specs;
       const expiry=String(fd.get("expiry")||""); if(expiry) i.expiry=expiry;
+      const unitsPkg=parseDec(fd.get("unitsPerPackage")); if(unitsPkg!=null&&unitsPkg>0) i.unitsPerPackage=unitsPkg;
       const price=parseDec(fd.get("price"));
       let wKg=parseDec(fd.get("weightKg")), tKg=parseDec(fd.get("tareKg")); const pKg=parseDec(fd.get("pricePerKg"));
       if(wKg!=null&&wKg>10) wKg=wKg/1000; // digitou em gramas: 500 -> 0,500 kg
@@ -1077,6 +1094,8 @@ function openDetail(catId,itemId){
       ["Preço por grama",item.pricePerKg!=null?"R$ "+decText(item.pricePerKg/1000,4):"—"]);
   }else{
     rows.push(["Quantidade",String(item.qty)],["Preço da embalagem",item.unitPrice!=null?money(item.unitPrice):"—"]);
+    if(item.unitsPerPackage!=null) rows.push(["Unidades no pacote",String(item.unitsPerPackage)],
+      ["Custo por unidade",costPerUnit(item)!=null?money(costPerUnit(item)):"—"]);
     if(item.pricePerBase!=null&&item.measureType!=="unidade")
       rows.push([`Preço por ${baseLabel(item.measureType)}`,money(item.pricePerBase)],
         [item.measureType==="g"||item.measureType==="kg"?"Preço por grama":"Preço por ml","R$ "+decText(item.pricePerBase/1000,4)]);
@@ -1094,7 +1113,7 @@ function openDetail(catId,itemId){
     ${item.videoId?`<video id="detailVideo" controls playsinline aria-label="Vídeo de ${esc(item.name)}" style="width:100%;max-height:320px;border-radius:16px;background:#000;margin-top:12px"></video>`:""}
     <h2 style="font-size:24px">${esc(item.name)}</h2>
     <div style="background:var(--surface);border-radius:16px;padding:4px 16px">
-      ${rows.map(([l,v])=>`<div style="display:flex;justify-content:space-between;gap:16px;padding:12px 0;border-bottom:1px solid var(--border)"><span class="dim">${esc(l)}</span><b style="text-align:right">${esc(v)}</b></div>`).join("")}
+      ${rows.map(([l,v])=>`<div style="display:flex;justify-content:space-between;gap:16px;padding:12px 0;border-bottom:1px solid var(--border)"><span class="dim">${esc(l)}</span>${l==="Validade"&&exp?`<span class="badge ${exp.status}">${esc(v)}</span>`:`<b style="text-align:right">${esc(v)}</b>`}</div>`).join("")}
       <div style="display:flex;justify-content:space-between;padding:12px 0"><b>Subtotal do item</b><b style="font-size:20px">${hasPrice(item)?money(subtotal(item)):"Sem preço"}</b></div>
     </div>
     <button class="btn ${item.checked?"":"primary"}" id="detailToggle" type="button" style="width:100%;margin-top:16px">${item.checked?"Desmarcar (tirar do carrinho)":"Marcar como pego"}</button>
@@ -1135,7 +1154,7 @@ function openSummary(){
   const inner=({c,i})=>`${i.imageUrl?`<img class="thumb" src="${esc(i.imageUrl)}" alt="">`:""}
     <div class="grow"><span class="name">${esc(i.name)}</span><span class="meta">${esc(c.name)}${
       i.pricing==="weight"?(i.weightKg!=null&&i.pricePerKg!=null?` · ${decText(i.weightKg,3)} kg × ${money(i.pricePerKg)}/kg`:" · por peso")
-      :(i.unitPrice!=null?` · ${i.qty} × ${money(i.unitPrice)}`:"")}</span></div>
+      :(i.unitPrice!=null?` · ${i.qty} × ${money(i.unitPrice)}`:"")}${costPerUnit(i)!=null?` · ${money(costPerUnit(i))}/unidade`:""}</span>${expiryBadge(i.expiry)}</div>
     <div class="sub"><b>${hasPrice(i)?money(subtotal(i)):"—"}</b></div>`;
   const line=x=>`<li><div class="row">${inner(x)}</div></li>`;
   const missingLine=({c,i})=>`<li><button type="button" data-scan-missing data-cat="${c.id}" data-id="${i.id}"
@@ -1161,13 +1180,18 @@ function openSummary(){
       :`<p class="dim" style="font-size:14px">Informe quanto tem em caixa para a compra e acompanhe aqui quanto já pegou e quanto ainda resta do limite.</p>`}
       </div>
     </div>
-    ${picked.length?`<ul>${picked.map(line).join("")}</ul>`
+    ${picked.length?`<div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px"><h2 style="margin:8px 0">Já no carrinho (${picked.length})</h2>${goal!=null?`<span style="font-weight:700">Saldo disponível: <span style="color:${remaining<0?"var(--danger)":"var(--ok)"}">${remaining<0?"−"+money(-remaining):money(remaining)}</span> de ${money(goal)}</span>`:""}</div><ul>${picked.map(line).join("")}</ul>`
       :`<p class="dim" style="background:var(--surface);border-radius:16px;padding:24px;text-align:center">Nada pego ainda. Marque os itens conforme colocar no carrinho.</p>`}
     <div style="background:var(--surface);border-radius:16px;padding:16px;margin-top:16px">
       <div style="display:flex;justify-content:space-between;align-items:center"><b>Subtotal (${picked.length} itens pegos)</b><b style="font-size:24px">${money(total)}</b></div>
       ${diff!=null?`<p style="text-align:right;font-weight:600">Caixa ${money(state.checkoutValue)} · ${Math.abs(diff)<0.005?"bateu certinho ✓":diff>0?money(diff)+" a mais":money(-diff)+" a menos"}</p>`:""}
     </div>
-    ${missing.length?`<h2 style="margin-bottom:4px">Ainda falta pegar (${missing.length})</h2>
+    ${missing.length?`<div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;margin-top:16px">
+        <h2 style="margin:8px 0">Ainda falta pegar (${missing.length})</h2>
+        ${goal!=null?`<span class="badge ${remaining<0?"expired":"ok"}" style="font-size:14px;padding:6px 12px;white-space:nowrap">${remaining<0?"Saldo estourado: passou "+money(-remaining):"Saldo: "+money(remaining)}</span>`
+          :`<span class="badge" style="font-size:14px;padding:6px 12px">Defina a meta acima para ver o saldo</span>`}
+      </div>
+      ${goal!=null?`<p class="dim" style="font-size:14px;margin:0 0 4px">Meta ${money(goal)} − já pegou ${money(total)} = ${remaining<0?"passou "+money(-remaining)+" do limite":"restam "+money(remaining)+" para os itens que faltam"}. Conforme você pega cada produto, o saldo abate.</p>`:""}
       <p class="dim" style="font-size:14px;margin:0 0 8px">Toque num item para abrir o scanner dele e seguir o cadastro.</p>
       <ul>${missing.map(missingLine).join("")}</ul>`:""}`;
   document.getElementById("summary").style.display="block";
@@ -1181,6 +1205,65 @@ function openSummary(){
     openScanner();
   });
 }
+
+function openCompare(){
+  const ranked=(state.compareOptions||[]).map(o=>({...o,perUnit:(o.price!=null&&o.units!=null&&o.units>0)?o.price/o.units:null}))
+    .sort((a,b)=>(a.perUnit??Infinity)-(b.perUnit??Infinity));
+  const valid=ranked.filter(o=>o.perUnit!=null);
+  const best=valid.length?valid[0].perUnit:null;
+  const fromList=[];
+  for(const c of state.categories) for(const i of c.items) if(costPerUnit(i)!=null) fromList.push({c,i});
+  document.getElementById("compareInner").innerHTML=`
+    <div style="display:flex;justify-content:space-between;align-items:center">
+      <h2 style="margin:8px 0">Comparador de custo unitário</h2>
+      <button class="iconbtn" id="compareClose" type="button" aria-label="Fechar comparador" style="background:var(--alt)">✕</button></div>
+    <p class="dim">Informe quantas unidades vêm no pacote e o preço dele. Ex.: pacote com 10 pães a R$ 12,00 → R$ 1,20 por pão. Compare as opções e veja qual sai mais barata por unidade.</p>
+    <form id="compareForm" style="background:var(--surface);border-radius:16px;padding:16px">
+      <label><span>Nome da opção</span><input name="label" placeholder="Ex.: Pacote de pão 10 un."></label>
+      <div class="grid" style="margin-top:12px">
+        <label><span>Unidades no pacote</span><input name="units" inputmode="decimal" placeholder="Ex.: 10"></label>
+        <label><span>Preço do pacote (R$)</span><input name="price" inputmode="decimal" placeholder="0,00"></label>
+      </div>
+      <p id="comparePreview" style="font-weight:800;color:var(--accent);min-height:24px"></p>
+      <p id="compareError" class="danger" style="display:none"></p>
+      <button class="btn primary" type="submit" style="width:100%">＋ Adicionar opção para comparar</button>
+    </form>
+    ${ranked.length?`<ul style="background:none;overflow:visible;margin-top:16px;display:grid;gap:8px">${ranked.map((o,idx)=>`
+      <li style="background:${o.perUnit!=null&&o.perUnit===best&&valid.length>1?"var(--okbg)":"var(--surface)"};border-radius:16px;padding:12px 16px;border:0">
+        <div style="display:flex;align-items:center;gap:12px">
+          <div class="grow"><span class="name" style="white-space:normal">${idx+1}º · ${esc(o.label)}${o.perUnit!=null&&o.perUnit===best&&valid.length>1?' <span class="badge ok">MAIS BARATO</span>':""}</span>
+          <span class="meta">${o.units} unidades · ${o.price!=null?money(o.price):"—"} o pacote${o.perUnit!=null&&best!=null&&o.perUnit>best?" · "+money(o.perUnit-best)+" a mais por unidade que o melhor":""}</span></div>
+          <div class="sub"><b>${o.perUnit!=null?money(o.perUnit):"—"}</b><span>por unidade</span></div>
+          <button class="iconbtn" type="button" data-compare-del="${o.id}" aria-label="Remover opção ${esc(o.label)}" style="color:var(--danger)">🗑</button>
+        </div></li>`).join("")}</ul>
+      ${ranked.length>1?'<button class="btn" id="compareClear" type="button" style="width:100%;margin-top:12px">Limpar comparação</button>':""}`
+    :`<p class="dim" style="background:var(--surface);border-radius:16px;padding:24px;text-align:center;margin-top:16px">Nenhuma opção ainda. Adicione duas ou mais (ex.: 10 pães e 6 pães) para ver qual compensa por unidade.</p>`}
+    ${fromList.length?`<h2>Da sua lista</h2><ul>${fromList.map(({c,i})=>`<li><div class="row">
+      <div class="grow"><span class="name">${esc(i.name)}</span><span class="meta">${esc(c.name)} · ${i.unitsPerPackage} no pacote · ${money(i.unitPrice||0)}</span></div>
+      <div class="sub"><b>${money(costPerUnit(i))}/un.</b></div></div></li>`).join("")}</ul>`:""}`;
+  document.getElementById("compare").style.display="block";
+  document.getElementById("compareClose").onclick=()=>document.getElementById("compare").style.display="none";
+  const form=document.getElementById("compareForm");
+  const preview=()=>{
+    const fd=new FormData(form), u=parseDec(fd.get("units")), pr=parseDec(fd.get("price"));
+    document.getElementById("comparePreview").textContent=(u!=null&&u>0&&pr!=null)?"Custo por unidade: "+money(pr/u):"";
+  };
+  form.addEventListener("input",preview);
+  form.onsubmit=e=>{
+    e.preventDefault();
+    const fd=new FormData(form), u=parseDec(fd.get("units")), pr=parseDec(fd.get("price"));
+    const err=document.getElementById("compareError");
+    if(u==null||u<=0){ err.textContent="Informe quantas unidades vêm no pacote (ex.: 10)."; err.style.display="block"; return; }
+    if(pr==null||pr<=0){ err.textContent="Informe o preço do pacote."; err.style.display="block"; return; }
+    state.compareOptions.push({id:uid(),label:String(fd.get("label")||"").trim()||`Pacote com ${u}`,units:u,price:pr});
+    save(); openCompare();
+  };
+  document.querySelectorAll("[data-compare-del]").forEach(el=>el.onclick=()=>{
+    state.compareOptions=state.compareOptions.filter(o=>o.id!==el.dataset.compareDel); save(); openCompare(); });
+  const clear=document.getElementById("compareClear");
+  if(clear) clear.onclick=()=>{ state.compareOptions=[]; save(); openCompare(); };
+}
+document.getElementById("compareBtn").onclick=openCompare;
 document.getElementById("summaryBtn").onclick=openSummary;
 
 save(); render();
