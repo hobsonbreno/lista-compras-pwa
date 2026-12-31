@@ -123,7 +123,7 @@ function computePerBase(type,size,price){ const b=packageBase(type,size); return
 function parseSizeText(text){ const m=String(text).trim().toLowerCase().match(/([\d.,]+)\s*(kg|g|ml|l)\b/); if(!m) return null; const a=parseDec(m[1]); if(a==null||a<=0) return null; return{measureType:m[2]==="l"?"L":m[2],packageSize:a}; }
 function initialState(){
   const cat=(name,items)=>({id:uid(),name,items:items.map(([n,p])=>newItem(n,p||"unit"))});
-  return {checkoutValue:null,budgetGoal:null,compareOptions:[],currentStore:"",stores:[],priceHistory:[],receiptCheck:null,categories:[
+  return {checkoutValue:null,budgetGoal:null,compareOptions:[],currentStore:"",stores:[],storeLocations:[],priceHistory:[],receiptCheck:null,categories:[
     cat("Higiene e limpeza",[["Papel higiênico"],["Papel toalha"],["Sabão para lavar roupa"],["Detergente"],["Água sanitária"]]),
     cat("Descartáveis",[["Prato descartável"]]),
     cat("Mercearia",[["Arroz"],["Farinha"],["Macarrão"],["Batata palha"],["Lata de milho"],["Azeitona"],["Creme de cebola"]]),
@@ -141,9 +141,59 @@ if(!Array.isArray(state.compareOptions)) state.compareOptions=[];
 if(state.receiptCheck===undefined) state.receiptCheck=null;
 if(state.currentStore===undefined) state.currentStore="";
 if(!Array.isArray(state.stores)) state.stores=[];
+if(!Array.isArray(state.storeLocations)) state.storeLocations=[];
 if(!Array.isArray(state.priceHistory)) state.priceHistory=[];
 for(const c of state.categories) for(const i of c.items){ i.measureType=i.measureType||"unidade"; if(i.packageSize===undefined)i.packageSize=null; if(i.pricePerBase===undefined)i.pricePerBase=null; if(i.specs===undefined)i.specs=""; if(i.unitsPerPackage===undefined)i.unitsPerPackage=null; if(!i.packageType)i.packageType="unidade"; if(i.innerUnitLabel===undefined)i.innerUnitLabel=""; if(i.store===undefined)i.store=""; }
 let onlyMissing=false, expandedId=null, editingId=null, checkoutOpen=false, confirmDelete=null, scanTarget=null;
+let geoMsg="", geoBusy=false, pendingGeo=null;
+function distanceMeters(aLat,aLon,bLat,bLon){
+  const rad=Math.PI/180, dLat=(bLat-aLat)*rad, dLon=(bLon-aLon)*rad;
+  const h=Math.sin(dLat/2)**2+Math.cos(aLat*rad)*Math.cos(bLat*rad)*Math.sin(dLon/2)**2;
+  return 6371000*2*Math.asin(Math.sqrt(h));
+}
+const STORE_GENERIC=new Set(["supermercado","mercantil","atacadista","atacarejo","hipermercado","mercado","comercio","ltda","eireli","me","epp","sa","de","do","da","dos","das","e","alimentos","distribuidora"]);
+function storeTokens(name){ return normalizeKeyText(name).split(" ").filter(t=>t.length>1&&!STORE_GENERIC.has(t)); }
+function sameStore(a,b){
+  const ta=storeTokens(a), tb=new Set(storeTokens(b));
+  if(!ta.length||!tb.size) return !!a.trim()&&normalizeKeyText(a)===normalizeKeyText(b);
+  return ta.some(t=>tb.has(t));
+}
+function locateStore(){
+  if(!("geolocation" in navigator)){ geoMsg="Este aparelho/navegador não tem geolocalização. Digite a loja."; render(); return; }
+  geoBusy=true; geoMsg="Pedindo sua localização…"; render();
+  navigator.geolocation.getCurrentPosition(async pos=>{
+    const lat=pos.coords.latitude, lon=pos.coords.longitude;
+    pendingGeo={lat,lon};
+    const known=(state.storeLocations||[]).map(l=>({...l,dist:distanceMeters(lat,lon,l.lat,l.lon)}))
+      .filter(l=>l.dist<=300).sort((a,b)=>a.dist-b.dist)[0];
+    if(known){
+      state.currentStore=known.store;
+      geoMsg=`📍 Você está em “${known.store}” (loja conhecida, a ${Math.round(known.dist)} m do ponto guardado).`;
+      geoBusy=false; save(); render(); return;
+    }
+    let suggestion="";
+    try{
+      const res=await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lon}&zoom=18&accept-language=pt-BR`);
+      const data=await res.json(); const addr=data.address||{};
+      suggestion=(data.name||"").trim()||[addr.shop,addr.amenity].filter(Boolean).join(" ").trim()
+        ||[addr.road,addr.suburb||addr.neighbourhood].filter(Boolean).join(", ");
+    }catch{}
+    if(suggestion){
+      const fill=(state.stores||[]).find(st=>sameStore(st,suggestion))||suggestion;
+      state.currentStore=fill;
+      geoMsg=`📍 Sugestão pela localização: “${fill}”. Confira e edite se não for essa loja — o local fica guardado com esse nome.`;
+    }else{
+      geoMsg="📍 Localização obtida, mas não identifiquei o nome da loja aqui. Digite o nome que eu guardo este local para reconhecer da próxima vez.";
+    }
+    geoBusy=false; save(); render();
+  },err=>{
+    geoBusy=false;
+    geoMsg=err.code===err.PERMISSION_DENIED
+      ?"Permissão de localização negada. Digite a loja ou libere a localização do navegador."
+      :"Não consegui obter sua localização agora. Digite a loja.";
+    render();
+  },{enableHighAccuracy:true,timeout:15000,maximumAge:60000});
+}
 
 function save(){ try{ localStorage.setItem(KEY,JSON.stringify(state)); }catch{} }
 function findItem(catId,itemId){ const c=state.categories.find(c=>c.id===catId); return c?c.items.find(i=>i.id===itemId):null; }
@@ -220,6 +270,9 @@ function render(){
       <label><span>Loja atual (origem da compra)</span>
         <input id="currentStoreInput" placeholder="Ex.: Assaí, mercantil do bairro…" aria-label="Loja atual, origem da compra"
           value="${esc(state.currentStore||"")}" style="font-size:18px;font-weight:600"></label>
+      <button class="btn" id="locateStoreBtn" type="button" ${geoBusy?"disabled style=\"opacity:.5\"":""}
+        style="background:var(--alt);width:100%;margin-top:8px;font-weight:800">📍 ${geoBusy?"Localizando…":"Usar minha localização para pegar a loja"}</button>
+      ${geoMsg?`<p style="font-size:14px;font-weight:600;margin:8px 0 0" aria-live="polite">${esc(geoMsg)}</p>`:""}
       ${state.stores.length?`<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">${state.stores.map(store=>
         `<button class="pill ${normalizeKeyText(state.currentStore)===normalizeKeyText(store)?"on":""}" data-act="storeChip" data-v="${esc(store)}" type="button">${esc(store)}</button>`).join("")}</div>`:""}
       <p class="dim" style="font-size:14px;margin:6px 0 0">${state.currentStore.trim()
@@ -228,9 +281,9 @@ function render(){
     </div>
     <div style="display:flex;gap:8px;flex-wrap:wrap">
       <button class="pill ${onlyMissing?"on":""}" data-act="onlyMissing" type="button">Só o que falta</button>
-      <button class="pill" data-act="compare" type="button">Comparador de custo unitário</button>
+      <button class="pill" data-act="compare" type="button">Calculadora: pacote mais barato</button>
       <button class="pill" data-act="prices" type="button">Preços por loja</button>
-      <button class="pill" data-act="receipt" type="button">Confere da nota fiscal</button>
+      <button class="pill" data-act="receipt" type="button">Confere: nota × minha lista</button>
       <button class="pill" data-act="uncheckAll" type="button">Desmarcar todos (nova compra)</button>
     </div></section>`;
 
@@ -440,12 +493,15 @@ function bind(){
     else if(act==="scanItem"){ scanTarget={catId:cat,itemId:id}; openScanner(); return; }
     save(); render();
   });
+  const locateBtn=document.getElementById("locateStoreBtn");
+  if(locateBtn) locateBtn.onclick=locateStore;
   const storeInput=document.getElementById("currentStoreInput");
   if(storeInput){
     storeInput.addEventListener("input",()=>{ state.currentStore=storeInput.value; save(); });
     storeInput.addEventListener("change",()=>{
       const v=state.currentStore.trim(); state.currentStore=v;
       if(v&&!state.stores.some(x=>normalizeKeyText(x)===normalizeKeyText(v))) state.stores=[...state.stores,v].slice(-50);
+      if(v&&pendingGeo) state.storeLocations=[...(state.storeLocations||[]).filter(l=>normalizeKeyText(l.store)!==normalizeKeyText(v)),{store:v,lat:pendingGeo.lat,lon:pendingGeo.lon}].slice(-50);
       save(); render();
     });
   }
@@ -1430,9 +1486,13 @@ function openCompare(){
   for(const c of state.categories) for(const i of c.items) if(costPerUnit(i)!=null) fromList.push({c,i});
   document.getElementById("compareInner").innerHTML=`
     <div style="display:flex;justify-content:space-between;align-items:center">
-      <h2 style="margin:8px 0">Comparador de custo unitário</h2>
+      <h2 style="margin:8px 0">Calculadora: qual pacote compensa?</h2>
       <button class="iconbtn" id="compareClose" type="button" aria-label="Fechar comparador" style="background:var(--alt)">✕</button></div>
-    <p class="dim">Informe quantas unidades vêm no pacote e o preço dele. Ex.: pacote com 10 pães a R$ 12,00 → R$ 1,20 por pão. Compare as opções e veja qual sai mais barata por unidade.</p>
+    <div style="background:var(--alt);border-radius:16px;padding:12px 16px;margin-bottom:12px">
+      <b>Isto é uma calculadora de custo — não confere nota fiscal.</b>
+      <p class="dim" style="margin:4px 0">Serve para escolher o pacote mais barato por unidade na prateleira. Ex.: pacote com 10 pães a R$ 12,00 → R$ 1,20 por pão; pacote com 6 pães a R$ 8,40 → R$ 1,40 por pão. O de 10 compensa.</p>
+      <button type="button" id="compareToReceipt" style="font-weight:800;color:var(--accent);text-decoration:underline;background:none;border:0;padding:4px 0">Quer conferir se a nota bate com sua lista? Abra o Confere da nota fiscal →</button>
+    </div>
     <form id="compareForm" style="background:var(--surface);border-radius:16px;padding:16px">
       <label><span>Nome da opção</span><input name="label" placeholder="Ex.: Pacote de pão 10 un."></label>
       <div class="grid" style="margin-top:12px">
@@ -1458,6 +1518,7 @@ function openCompare(){
       <div class="sub"><b>${unitCost(costPerUnit(i))} por ${innerSingular(i)}</b></div></div></li>`).join("")}</ul>`:""}`;
   document.getElementById("compare").style.display="block";
   document.getElementById("compareClose").onclick=()=>document.getElementById("compare").style.display="none";
+  document.getElementById("compareToReceipt").onclick=()=>{ document.getElementById("compare").style.display="none"; openReceipt(); };
   const form=document.getElementById("compareForm");
   const preview=()=>{
     const fd=new FormData(form), u=parseDec(fd.get("units")), pr=parseDec(fd.get("price"));
@@ -1565,49 +1626,69 @@ function compareReceipt(receipt){
   const picked=[], all=[];
   for(const c of state.categories) for(const i of c.items){ all.push(i); if(i.checked) picked.push(i); }
   const pairs=[];
-  receipt.items.forEach((r,ri)=>picked.forEach((item,pi)=>{
-    const score=(r.code&&item.barcode&&r.code===item.barcode)?2:nameScore(r.name,(item.brand||"")+" "+item.name);
+  receipt.items.forEach((r,ri)=>all.forEach((item,pi)=>{
+    const score=((r.code&&item.barcode&&r.code===item.barcode)?2:nameScore(r.name,(item.brand||"")+" "+item.name))+(item.checked?0.05:0);
     if(score>=0.4) pairs.push({r:ri,p:pi,score});
   }));
   pairs.sort((a,b)=>b.score-a.score);
   const matchedR=new Map(), matchedP=new Set();
   for(const pr of pairs){ if(matchedR.has(pr.r)||matchedP.has(pr.p)) continue; matchedR.set(pr.r,pr.p); matchedP.add(pr.p); }
   const divergences=[]; let okCount=0;
+  const qtyText=(qty,item)=>item.pricing==="weight"?decText(qty,3)+" kg"
+    :decText(qty,qty%1===0?0:3)+" "+pkgCount(effPkgType(item),qty);
   receipt.items.forEach((r,ri)=>{
     const pi=matchedR.get(ri);
     if(pi===undefined){
-      const inList=all.some(i=>nameScore(r.name,(i.brand||"")+" "+i.name)>=0.4);
-      divergences.push({kind:"nota-sem-pegar",title:"Na nota, não foi pego: "+r.name,
-        detail:decText(r.qty,r.qty%1===0?0:3)+" × "+(r.unitPrice!=null?money(r.unitPrice):"—")+(inList?" · está na sua lista, mas não marcado como pego":" · não estava no carrinho"),
-        value:r.total!=null?r.total:(r.unitPrice!=null?r.qty*r.unitPrice:0)});
+      divergences.push({kind:"nota-sem-pegar",title:"Na nota, fora da sua lista: "+r.name,
+        detail:"A nota cobrou "+decText(r.qty,r.qty%1===0?0:3)+" × "+(r.unitPrice!=null?money(r.unitPrice):"—")+" e esse item não estava na sua lista planejada nem no carrinho.",
+        value:r.total!=null?r.total:(r.unitPrice!=null?r.qty*r.unitPrice:0),
+        plannedText:"não estava na lista",
+        receiptText:decText(r.qty,r.qty%1===0?0:3)+" × "+(r.unitPrice!=null?money(r.unitPrice):"—")});
       return;
     }
-    const item=picked[pi], isWeight=item.pricing==="weight";
-    const pickedQty=isWeight?(item.weightKg||0):item.qty;
+    const item=all[pi], isWeight=item.pricing==="weight";
+    const plannedQty=isWeight?(item.weightKg||0):item.qty;
     const shelfPrice=isWeight?item.pricePerKg:item.unitPrice;
     let diverged=false;
+    if(plannedQty>0&&Math.abs(r.qty-plannedQty)>0.001){
+      const diffQty=r.qty-plannedQty;
+      divergences.push({kind:"quantidade",
+        title:(diffQty>0?"Quantidade a mais na nota: ":"Quantidade a menos na nota: ")+item.name,
+        detail:diffQty>0
+          ?"Na sua lista: "+qtyText(plannedQty,item)+(item.checked?" (marcado como pego)":"")+". A nota cobrou "+qtyText(r.qty,item)+" — excesso de "+qtyText(diffQty,item)+", possível duplicado do caixa (passou o produto a mais)."
+          :"Na sua lista: "+qtyText(plannedQty,item)+(item.checked?" (marcado como pego)":"")+". A nota cobrou só "+qtyText(r.qty,item)+" — faltou cobrar "+qtyText(-diffQty,item)+".",
+        value:diffQty*(r.unitPrice!=null?r.unitPrice:(shelfPrice||0)),
+        plannedText:qtyText(plannedQty,item), receiptText:qtyText(r.qty,item)});
+      diverged=true;
+    }
     if(shelfPrice!=null&&r.unitPrice!=null&&Math.abs(r.unitPrice-shelfPrice)>=0.01){
       const diff=r.unitPrice-shelfPrice;
       divergences.push({kind:"preco",title:"Preço diferente: "+item.name,
-        detail:"Prateleira "+money(shelfPrice)+(isWeight?"/kg":"")+" · nota "+money(r.unitPrice)+(isWeight?"/kg":"")+" · "+(diff>0?"cobrou":"cobrou menos")+" "+money(Math.abs(diff))+" por "+(isWeight?"kg":pkgLabel(effPkgType(item)).toLowerCase()),
-        value:diff*pickedQty});
+        detail:"Na sua lista/prateleira: "+money(shelfPrice)+(isWeight?"/kg":"")+". Na nota: "+money(r.unitPrice)+(isWeight?"/kg":"")+" — "+(diff>0?"cobrou":"cobrou menos")+" "+money(Math.abs(diff))+" por "+(isWeight?"kg":pkgLabel(effPkgType(item)).toLowerCase())+".",
+        value:diff*r.qty,
+        plannedText:money(shelfPrice)+(isWeight?"/kg":""), receiptText:money(r.unitPrice)+(isWeight?"/kg":"")});
       diverged=true;
     }
-    if(r.qty>pickedQty+0.001){
-      const excess=r.qty-pickedQty;
-      divergences.push({kind:"quantidade",title:"Quantidade cobrada maior: "+item.name,
-        detail:"Você pegou "+decText(pickedQty,pickedQty%1===0?0:3)+(isWeight?" kg":" "+pkgCount(effPkgType(item),pickedQty))+" · nota cobrou "+decText(r.qty,r.qty%1===0?0:3)+" · excesso de "+decText(excess,excess%1===0?0:3)+" (possível duplicado no caixa)",
-        value:excess*(r.unitPrice!=null?r.unitPrice:(shelfPrice||0))});
+    if(!item.checked&&!diverged){
+      divergences.push({kind:"nota-sem-pegar",title:"Na nota, não marcado como pego: "+item.name,
+        detail:"Estava na lista ("+qtyText(plannedQty,item)+"), a nota cobrou "+qtyText(r.qty,item)+", mas você não marcou como pego no carrinho.",
+        value:r.total!=null?r.total:(r.unitPrice!=null?r.qty*r.unitPrice:0),
+        plannedText:qtyText(plannedQty,item), receiptText:qtyText(r.qty,item)});
       diverged=true;
     }
     if(!diverged) okCount++;
   });
-  picked.forEach((item,pi)=>{
+  picked.forEach(item=>{
+    const pi=all.findIndex(i=>i.id===item.id);
     if(matchedP.has(pi)) return;
     divergences.push({kind:"pego-sem-nota",title:"Pego, não veio na nota: "+item.name,
-      detail:packageDescription(item)+" · subtotal registrado "+(hasPrice(item)?money(subtotal(item)):"sem preço"),
-      value:-subtotal(item)});
+      detail:"Você pegou "+qtyText(item.pricing==="weight"?(item.weightKg||0):item.qty,item)+" ("+packageDescription(item)+"), mas esse item não aparece na nota. Subtotal registrado "+(hasPrice(item)?money(subtotal(item)):"sem preço")+".",
+      value:-subtotal(item),
+      plannedText:qtyText(item.pricing==="weight"?(item.weightKg||0):item.qty,item),
+      receiptText:"não veio na nota"});
   });
+  const order={quantidade:0,preco:1,"nota-sem-pegar":2,"pego-sem-nota":3};
+  divergences.sort((a,b)=>order[a.kind]-order[b.kind]||Math.abs(b.value)-Math.abs(a.value));
   const cartTotal=picked.reduce((a,i)=>a+subtotal(i),0);
   const receiptTotal=receipt.total!=null?receipt.total:receipt.items.reduce((a,r)=>a+(r.total||0),0);
   return {divergences,okCount,cartTotal,receiptTotal,pickedCount:picked.length};
@@ -1629,7 +1710,9 @@ function saveReceipt(parsed,source,accessKey){
 }
 async function fetchReceiptItems(url){
   try{
-    const res=await fetch(url);
+    const u=new URL(url);
+    if(u.protocol==="http:") u.protocol="https:";
+    const res=await fetch(u.toString());
     if(!res.ok) return null;
     const html=await res.text();
     const text=html.replace(/<script[\s\S]*?<\/script>/gi," ").replace(/<style[\s\S]*?<\/style>/gi," ")
@@ -1664,7 +1747,7 @@ async function handleReceiptQr(content){
     receiptError=key
       ? "Li o QR Code (chave "+formatAccessKey(key)+"), mas a consulta da SEFAZ não devolveu os itens aqui. Abra a consulta oficial pelo botão abaixo, ou tire foto da nota impressa / cole o texto dela para conferir."
       : "Li o QR Code, mas a consulta da SEFAZ não devolveu os itens aqui. Abra a consulta oficial pelo botão abaixo, ou tire foto da nota impressa / cole o texto dela para conferir.";
-    receiptFallback={accessKey:key,officialUrl:official?content:SEFAZ_CE_URL};
+    receiptFallback={accessKey:key,officialUrl:official?content.replace(/^http:/i,"https:"):SEFAZ_CE_URL};
     openReceipt(); return;
   }
   if(key && content.replace(/\D/g,"").length<=48){ handleReceiptKey(key); return; }
@@ -1682,12 +1765,24 @@ async function handleReceiptPhoto(file){
 function openReceipt(){
   const receipt=state.receiptCheck||null;
   const report=receipt?compareReceipt(receipt):null;
-  const kindLabel={preco:"PREÇO",quantidade:"QUANTIDADE","pego-sem-nota":"SEM NOTA","nota-sem-pegar":"NÃO PEGO"};
+  const kindLabel={preco:"PREÇO",quantidade:"QUANTIDADE","pego-sem-nota":"SEM NOTA","nota-sem-pegar":"FORA DA LISTA"};
   document.getElementById("receiptInner").innerHTML=`
     <div style="display:flex;justify-content:space-between;align-items:center">
       <h2 style="margin:8px 0">Confere da nota fiscal</h2>
       <button class="iconbtn" id="receiptClose" type="button" aria-label="Fechar confere da nota" style="background:var(--alt)">✕</button></div>
-    <p class="dim">Escaneie o QR Code da NFC-e, digite a chave fiscal de 44 dígitos (consulta oficial na SEFAZ-CE), tire foto da nota ou cole o texto dela. Eu comparo com o carrinho pego e aponto preço diferente do da prateleira, item pego que não veio na nota, item na nota que não foi pego e quantidade cobrada maior (duplicado no caixa).</p>
+    <div style="background:var(--alt);border-radius:16px;padding:12px 16px;margin-bottom:12px">
+      <b>Aqui é o Confere: a nota da compra × sua lista.</b>
+      <p class="dim" style="margin:4px 0">Comparo os itens da nota entregue no caixa com o que você planejou e pegou, e destaco em verde forte o que não bate — quantidade (ex.: lista com 2 pacotes de arroz, caixa passou 3) e preço.</p>
+      <button type="button" id="receiptToCompare" style="font-weight:800;color:var(--accent);text-decoration:underline;background:none;border:0;padding:4px 0">Só quer saber qual pacote compensa por unidade? Abra a calculadora →</button>
+    </div>
+    <ol style="margin:0 0 12px;padding:0;list-style:none;display:grid;gap:8px" aria-label="Passo a passo do confere">
+      ${["Escaneie o QR Code da nota ou digite a chave fiscal de 44 dígitos.",
+         "Se a SEFAZ-CE pedir captcha, abra a consulta oficial pelo botão que aparece, cole a chave e resolva o captcha lá.",
+         "Importe os itens: foto da nota impressa ou cole o texto da consulta. Eu comparo com sua lista e destaco a divergência."]
+        .map((step,i)=>`<li style="display:flex;gap:12px;align-items:start">
+          <span style="width:32px;height:32px;flex:none;border-radius:99px;background:var(--accent);color:var(--on-accent);display:flex;align-items:center;justify-content:center;font-weight:800">${i+1}</span>
+          <span style="padding-top:4px">${step}</span></li>`).join("")}
+    </ol>
     <div style="display:grid;gap:8px">
       <button class="btn primary" id="receiptScan" type="button" style="min-height:56px;font-size:18px">▦ Escanear QR Code da nota</button>
       <label><span>Ou digite a chave fiscal da nota (44 dígitos, pode colar com espaços)</span>
@@ -1696,16 +1791,17 @@ function openReceipt(){
           value="${esc(formatAccessKey(receiptKey))}" style="width:100%;font-size:18px"></label>
       <p id="receiptKeyMsg" class="dim" style="margin:0;font-weight:700" aria-live="polite"></p>
       <button class="btn" id="receiptKeyBtn" type="button" style="background:var(--alt);min-height:52px">Buscar nota pela chave (SEFAZ-CE)</button>
+      <b style="padding-top:8px">Passo 3 · Importar os itens da nota</b>
       <div class="btn" style="position:relative;display:flex;align-items:center;justify-content:center;background:var(--alt);min-height:56px;font-size:18px">📷 Foto da nota fiscal
         <input type="file" accept="image/*" capture="environment" id="receiptPhoto" aria-label="Tirar foto da nota fiscal" style="position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer"></div>
-      <label><span>Ou cole o texto/link da nota</span>
-        <textarea id="receiptText" rows="4" placeholder="Cole aqui o texto da NFC-e ou o link do QR Code…" style="width:100%"></textarea></label>
-      <button class="btn" id="receiptPaste" type="button" style="background:var(--alt);min-height:52px">Conferir texto colado</button>
+      <label><span>Ou cole o texto da consulta da SEFAZ / da nota</span>
+        <textarea id="receiptText" rows="4" placeholder="Cole aqui o texto da nota (da consulta oficial ou da nota impressa)…" style="width:100%"></textarea></label>
+      <button class="btn" id="receiptPaste" type="button" style="background:var(--alt);min-height:52px">Importar itens do texto e conferir</button>
       ${receiptError?`<p role="alert" style="background:var(--warnbg);color:var(--warn);border-radius:12px;padding:10px 12px;font-weight:700">${esc(receiptError)}</p>`:""}
       ${receiptFallback?`
       <div style="background:var(--surface);border-radius:16px;padding:16px">
-        <b>Consulta oficial na SEFAZ-CE</b>
-        <p class="dim" style="font-size:14px">A SEFAZ pede o código captcha na consulta pela chave, então essa parte é manual: copie a chave, abra a consulta oficial, cole a chave, resolva o captcha e depois cole aqui o texto da nota (campo acima) ou tire foto da nota impressa. Eu comparo com o carrinho do mesmo jeito.</p>
+        <b>Passo 2 · Consulta oficial na SEFAZ-CE (captcha)</b>
+        <p class="dim" style="font-size:14px">A SEFAZ pede o código captcha na consulta pela chave, então essa parte é manual: copie a chave, abra a consulta oficial, cole a chave e resolva o captcha. Depois volte aqui no Passo 3: cole o texto da consulta ou tire foto da nota impressa que eu importo os itens e comparo com sua lista.</p>
         ${receiptFallback.accessKey?`<input readonly aria-label="Chave fiscal para copiar" value="${esc(formatAccessKey(receiptFallback.accessKey))}"
           onfocus="this.select()" style="width:100%;text-align:center;font-weight:800">`:""}
         <div style="display:grid;gap:8px;margin-top:8px">
@@ -1717,6 +1813,15 @@ function openReceipt(){
     </div>
     ${receipt&&report?`
     <h3 style="margin:20px 0 8px">Relatório${receipt.store?" · "+esc(receipt.store):""}</h3>
+    ${(()=>{
+      const pickedStores=[...new Set(state.categories.flatMap(c=>c.items).filter(i=>i.checked&&(i.store||"").trim()).map(i=>i.store.trim()))];
+      const expected=pickedStores.length?pickedStores:(state.currentStore.trim()?[state.currentStore.trim()]:[]);
+      if(!(receipt.store||"").trim()) return `<p style="background:var(--warnbg);color:var(--warn);border-radius:16px;padding:12px 16px;font-weight:700">Nota sem loja identificada — não deu para confirmar se é a mesma loja onde você pegou os produtos${expected.length?" ("+esc(expected.join(", "))+")":""}.</p>`;
+      const match=expected.find(st=>sameStore(st,receipt.store));
+      if(match) return `<p style="background:var(--okbg);color:var(--ok);border-radius:16px;padding:12px 16px;font-weight:800">✓ Loja da nota confere: ${esc(receipt.store)} — mesma loja dos produtos pegos (${esc(match)}).</p>`;
+      if(!expected.length) return `<p style="background:var(--alt);border-radius:16px;padding:12px 16px;font-weight:700">Loja da nota: ${esc(receipt.store)}. Os produtos pegos não têm loja registrada para comparar.</p>`;
+      return `<p role="alert" style="background:var(--dangerbg);color:var(--danger);border:4px solid var(--danger);border-radius:16px;padding:12px 16px;font-size:18px;font-weight:800">⚠ Loja diferente: a nota é de “${esc(receipt.store)}”, mas os produtos foram pegos em “${esc(expected.join(", "))}”. Confira se você escaneou a nota certa.</p>`;
+    })()}
     <div style="background:var(--surface);border-radius:16px;padding:16px">
       <p style="display:flex;justify-content:space-between;margin:4px 0"><span class="dim">Total da nota</span><b>${money(report.receiptTotal)}</b></p>
       <p style="display:flex;justify-content:space-between;margin:4px 0"><span class="dim">Carrinho pego (${report.pickedCount} itens)</span><b>${money(report.cartTotal)}</b></p>
@@ -1725,19 +1830,26 @@ function openReceipt(){
       <p class="dim" style="font-size:14px">${report.okCount} ${report.okCount===1?"item conferiu":"itens conferiram"} sem divergência · ${receipt.items.length} itens na nota · ${receipt.accessKey?"chave "+esc(formatAccessKey(receipt.accessKey))+" · ":""}conferido em ${new Date(receipt.checkedAt).toLocaleString("pt-BR")}</p>
     </div>
     ${report.divergences.length===0
-      ?`<p style="background:var(--okbg);color:var(--ok);border-radius:16px;padding:16px;text-align:center;font-size:18px;font-weight:800">✓ Nenhuma divergência: a nota bate com o carrinho.</p>`
-      :`<ul style="background:none;overflow:visible;display:grid;gap:8px;margin-top:12px">${report.divergences.map(d=>`
-        <li style="background:var(--surface);border-radius:16px;padding:12px 16px;border:0">
+      ?`<p style="background:var(--okbg);color:var(--ok);border-radius:16px;padding:16px;text-align:center;font-size:18px;font-weight:800">✓ Nenhuma divergência: a nota bate com sua lista e o carrinho.</p>`
+      :`<p style="background:var(--accent);color:var(--on-accent);border-radius:16px;padding:12px 16px;text-align:center;font-size:18px;font-weight:800;margin-top:12px">⚠ ${report.divergences.length} ${report.divergences.length===1?"item não bate":"itens não batem"} com sua lista — destacados em verde abaixo</p>
+      <ul style="background:none;overflow:visible;display:grid;gap:8px;margin-top:12px">${report.divergences.map(d=>`
+        <li style="background:var(--okbg);border-radius:16px;padding:12px 16px;border:4px solid var(--accent)">
           <div style="display:flex;justify-content:space-between;gap:12px;align-items:start">
-            <span class="name" style="white-space:normal"><span class="badge ${d.kind==="preco"?"soon":d.kind==="quantidade"?"expired":""}">${kindLabel[d.kind]}</span> ${esc(d.title)}</span>
-            <b style="color:${d.value>0?"var(--danger)":"var(--ok)"};white-space:nowrap">${d.value>0?"+":""}${money(d.value)}</b>
+            <span class="name" style="white-space:normal;font-weight:800"><span class="badge ok">⚠ NÃO BATE · ${kindLabel[d.kind]}</span> ${esc(d.title)}</span>
+            <b style="color:${d.value>0?"var(--danger)":"var(--ok)"};white-space:nowrap;font-size:18px">${d.value>0?"+":""}${money(d.value)}</b>
           </div>
-          <span class="meta">${esc(d.detail)}</span>
+          <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;text-align:center;margin-top:8px">
+            <div style="background:var(--surface);border-radius:12px;padding:8px"><span class="meta">NA SUA LISTA</span><b>${esc(d.plannedText||"—")}</b></div>
+            <div style="background:var(--surface);border-radius:12px;padding:8px"><span class="meta">NA NOTA</span><b>${esc(d.receiptText||"—")}</b></div>
+            <div style="background:var(--surface);border-radius:12px;padding:8px"><span class="meta">DIFERENÇA</span><b style="color:${d.value>0?"var(--danger)":"var(--ok)"}">${d.value>0?"+":""}${money(d.value)}</b></div>
+          </div>
+          <p style="font-size:14px;margin:8px 0 0">${esc(d.detail)}</p>
         </li>`).join("")}</ul>
       <p class="dim" style="font-size:14px">Valores em vermelho são quanto a nota cobrou a mais naquele ponto. Confira na nota impressa antes de reclamar no caixa.</p>`}
     `:""}`;
   document.getElementById("receipt").style.display="block";
   document.getElementById("receiptClose").onclick=()=>document.getElementById("receipt").style.display="none";
+  document.getElementById("receiptToCompare").onclick=()=>{ document.getElementById("receipt").style.display="none"; openCompare(); };
   document.getElementById("receiptScan").onclick=()=>{
     document.getElementById("receipt").style.display="none";
     receiptScan=true; scanTarget=null; openScanner();
