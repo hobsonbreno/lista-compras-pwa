@@ -1,7 +1,7 @@
 // Service worker: guarda o app no aparelho para funcionar offline depois de
 // aberto. A busca de código de barras (Open Food Facts) precisa de rede;
 // sem rede, o cadastro manual continua funcionando.
-const CACHE = "lista-compras-v26";
+const CACHE = "lista-compras-v27";
 const FILES = ["./", "index.html", "manifest.webmanifest", "icon.svg"];
 
 self.addEventListener("install", (event) => {

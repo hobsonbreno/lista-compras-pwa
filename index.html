@@ -110,6 +110,21 @@ const brl = new Intl.NumberFormat("pt-BR",{style:"currency",currency:"BRL"});
 const money = n => brl.format(n);
 // Custo unitário: R$ 5,95 ÷ 10 pães = R$ 0,595 por pãozinho.
 const unitCost = n => new Intl.NumberFormat("pt-BR",{style:"currency",currency:"BRL",minimumFractionDigits:2,maximumFractionDigits:Math.abs(n*100-Math.round(n*100))>0.001?3:2}).format(n);
+// Alerta da meta: chegou no limite avisa a cota; passou, diz quanto passou
+// da meta — pelo subtotal pego e pelo valor cobrado no caixa.
+function budgetAlert(goal,amount,source){
+  if(goal==null||goal<=0||amount==null) return null;
+  const over=amount-goal;
+  if(over>0.005) return {kind:"over",text:source==="caixa"
+    ?`⚠ Valor cobrado no caixa passou ${money(over)} da meta de ${money(goal)} (cobrado: ${money(amount)}).`
+    :`⚠ Você passou ${money(over)} da meta de ${money(goal)} (já pegou ${money(amount)}).`};
+  if(Math.abs(over)<=0.005) return {kind:"reached",text:source==="caixa"
+    ?`Você já alcançou sua cota de planejamento de compras (valor cobrado no caixa de ${money(amount)} = meta de ${money(goal)}).`
+    :`Você já alcançou sua cota de planejamento de compras (já pegou ${money(amount)}, sua meta).`};
+  return null;
+}
+const budgetAlertHtml=(goal,amount,source)=>{ const a=budgetAlert(goal,amount,source);
+  return a?`<p role="alert" aria-live="polite" style="margin:8px 0 0;border-radius:16px;padding:8px 12px;font-weight:800;background:${a.kind==="over"?"var(--dangerbg)":"var(--warnbg)"};color:${a.kind==="over"?"var(--danger)":"var(--warn)"}">${esc(a.text)}</p>`:""; };
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 function parseDec(raw){ const c=String(raw).trim().replace(/[^\d.,]/g,""); if(!c) return null;
   const n=Number(c.includes(",")?c.replace(/\./g,"").replace(",","."):c); return Number.isFinite(n)?n:null; }
@@ -288,9 +303,10 @@ function render(){
       <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;text-align:center;margin-top:8px">
         <div style="background:var(--alt);border-radius:16px;padding:8px"><span class="meta">META</span><b style="font-size:18px">${state.budgetGoal!=null?money(state.budgetGoal):"—"}</b></div>
         <div style="background:var(--alt);border-radius:16px;padding:8px"><span class="meta">JÁ PEGOU</span><b style="font-size:18px">${money(t.pickedSum)}</b></div>
-        <div style="background:var(--alt);border-radius:16px;padding:8px"><span class="meta">RESTA DO LIMITE</span><b style="font-size:18px;color:${state.budgetGoal!=null&&state.budgetGoal-t.pickedSum<0?"var(--danger)":"var(--ok)"}">${state.budgetGoal!=null?money(state.budgetGoal-t.pickedSum):"—"}</b></div>
+        <div style="background:var(--alt);border-radius:16px;padding:8px"><span class="meta">RESTA DO LIMITE</span><b style="font-size:${state.budgetGoal!=null&&t.pickedSum-state.budgetGoal>0.005?"14px":"18px"};color:${state.budgetGoal!=null&&t.pickedSum-state.budgetGoal>0.005?"var(--danger)":state.budgetGoal!=null&&Math.abs(state.budgetGoal-t.pickedSum)<=0.005?"var(--warn)":"var(--ok)"}">${state.budgetGoal!=null?(t.pickedSum-state.budgetGoal>0.005?"passou "+money(t.pickedSum-state.budgetGoal):money(state.budgetGoal-t.pickedSum)):"—"}</b></div>
       </div>
       ${state.budgetGoal!=null&&state.budgetGoal>0?`<div class="bar" role="progressbar" aria-label="Uso da meta" aria-valuenow="${Math.min(100,Math.round(t.pickedSum/state.budgetGoal*100))}" aria-valuemin="0" aria-valuemax="100"><div style="width:${Math.min(100,t.pickedSum/state.budgetGoal*100)}%;${t.pickedSum>state.budgetGoal?"background:var(--danger)":""}"></div></div>`:""}
+      ${budgetAlertHtml(state.budgetGoal,t.pickedSum,"subtotal")}${budgetAlertHtml(state.budgetGoal,state.checkoutValue,"caixa")}
       <label style="margin-top:8px"><span>Meta de compra da família (R$)</span>
         <input id="homeGoal" inputmode="decimal" placeholder="Ex.: 2.000,00" value="${decText(state.budgetGoal)}" aria-label="Meta de compra da família" style="font-size:18px;font-weight:600"></label>
     </div>
@@ -387,8 +403,12 @@ function render(){
 
   document.getElementById("footLabel").textContent=`Subtotal · ${t.picked} de ${t.total} pegos`;
   document.getElementById("footTotal").textContent=money(t.pickedSum);
-  document.getElementById("footGoal").innerHTML=state.budgetGoal!=null
-    ?`Meta ${money(state.budgetGoal)} · ${state.budgetGoal-t.pickedSum>=0?`<span style="color:var(--accent)">resta ${money(state.budgetGoal-t.pickedSum)}</span>`:`<span style="color:var(--danger)">passou ${money(t.pickedSum-state.budgetGoal)}</span>`}`:"";
+  const subAlert=budgetAlert(state.budgetGoal,t.pickedSum,"subtotal");
+  const caixaAlert=!checkoutOpen?budgetAlert(state.budgetGoal,state.checkoutValue,"caixa"):null;
+  document.getElementById("footGoal").innerHTML=(state.budgetGoal!=null
+    ?(subAlert?`<span style="font-weight:800;color:${subAlert.kind==="over"?"var(--danger)":"var(--warn)"}">${esc(subAlert.text)}</span>`
+      :`Meta ${money(state.budgetGoal)} · <span style="color:var(--accent)">resta ${money(state.budgetGoal-t.pickedSum)}</span>`):"")
+    +(caixaAlert?`<br><span role="alert" style="font-weight:800;color:${caixaAlert.kind==="over"?"var(--danger)":"var(--warn)"}">${esc(caixaAlert.text)}</span>`:"");
   document.getElementById("checkoutBtn").classList.toggle("on",checkoutOpen);
   const co=document.getElementById("checkout");
   co.style.display=checkoutOpen?"block":"none";
@@ -399,14 +419,17 @@ function render(){
         <input id="budgetGoal" inputmode="decimal" placeholder="Ex.: 500,00" value="${decText(state.budgetGoal)}" aria-label="Meta de compra (valor em caixa)"></label>
       <label><span>Valor cobrado no caixa</span>
         <input id="checkoutValue" inputmode="decimal" placeholder="0,00" value="${decText(state.checkoutValue)}" aria-label="Valor cobrado no caixa"></label>
-      <div><span class="dim" style="font-size:14px;font-weight:500">Diferença</span>
+      <div><span class="dim" style="font-size:14px;font-weight:500">Diferença (caixa × subtotal pego)</span>
         <div style="font-size:18px;font-weight:700;padding:10px 0">${
           diff==null?'<span class="dim" style="font-weight:400">Informe o valor do caixa</span>'
+          :t.pickedSum<0.005?'<span class="dim">Sem itens pegos para comparar</span>'
           :Math.abs(diff)<0.005?'<span style="color:var(--accent)">Bateu certinho ✓</span>'
-          :diff>0?`<span style="color:var(--danger)">Caixa ${money(diff)} a mais</span>`
-          :`<span style="color:var(--accent)">Caixa ${money(-diff)} a menos</span>`}</div></div></div>
+          :diff>0?`<span style="color:var(--danger)">Caixa ${money(diff)} a mais que o subtotal</span>`
+          :`<span style="color:var(--accent)">Caixa ${money(-diff)} a menos que o subtotal</span>`}</div></div></div>
       <p class="dim" style="font-size:14px">Comparando com o subtotal dos itens pegos: ${money(t.pickedSum)}.</p>
-      ${state.budgetGoal!=null?`<p style="font-weight:700">Meta ${money(state.budgetGoal)} · já pegou ${money(t.pickedSum)} · ${state.budgetGoal-t.pickedSum>=0?"ainda resta "+money(state.budgetGoal-t.pickedSum)+" do limite":"passou "+money(t.pickedSum-state.budgetGoal)+" do limite"}</p>`:""}`;
+      ${state.budgetGoal!=null&&state.budgetGoal-t.pickedSum>0.005?`<p style="font-weight:700">Meta ${money(state.budgetGoal)} · já pegou ${money(t.pickedSum)} · ainda resta ${money(state.budgetGoal-t.pickedSum)} do limite</p>`:""}
+      ${budgetAlertHtml(state.budgetGoal,t.pickedSum,"subtotal")}${budgetAlertHtml(state.budgetGoal,state.checkoutValue,"caixa")}
+      ${state.budgetGoal!=null&&state.checkoutValue!=null&&state.budgetGoal-state.checkoutValue>0.005?`<p style="font-weight:700">Pelo valor cobrado no caixa (${money(state.checkoutValue)}), ainda resta ${money(state.budgetGoal-state.checkoutValue)} da meta de ${money(state.budgetGoal)}.</p>`:""}`;
     const goalInput=document.getElementById("budgetGoal");
     goalInput.addEventListener("input",()=>{ state.budgetGoal=parseDec(goalInput.value); save(); });
     goalInput.addEventListener("change",render);
@@ -1583,11 +1606,11 @@ function openSummary(){
         <div style="font-size:18px;margin-top:12px;display:grid;gap:4px">
           <div style="display:flex;justify-content:space-between"><span class="dim">Meta de compra</span><b>${money(goal)}</b></div>
           <div style="display:flex;justify-content:space-between"><span class="dim">Já pegou</span><b>${money(total)}</b></div>
-          <div style="display:flex;justify-content:space-between"><span class="dim">Ainda resta do limite</span>
-            <b style="color:${remaining<0?"var(--danger)":"var(--accent)"}">${remaining<0?"passou "+money(-remaining):money(remaining)}</b></div>
+          <div style="display:flex;justify-content:space-between"><span class="dim">${remaining<-0.005?"Passou da meta":"Ainda resta do limite"}</span>
+            <b style="color:${remaining<-0.005?"var(--danger)":Math.abs(remaining)<=0.005?"var(--warn)":"var(--accent)"}">${remaining<-0.005?money(-remaining):money(remaining)}</b></div>
         </div>
         <div class="bar"><div style="width:${goalPct}%;${remaining<0?"background:var(--danger)":""}"></div></div>
-        <p class="dim" style="font-size:14px;margin:4px 0 0">${goalPct}% da meta usada</p>`
+        <p class="dim" style="font-size:14px;margin:4px 0 0">${goalPct}% da meta usada</p>${budgetAlertHtml(goal,total,"subtotal")}${budgetAlertHtml(goal,state.checkoutValue,"caixa")}`
       :`<p class="dim" style="font-size:14px">Informe quanto tem em caixa para a compra e acompanhe aqui quanto já pegou e quanto ainda resta do limite.</p>`}
       </div>
     </div>
@@ -1607,14 +1630,14 @@ function openSummary(){
             :`<div style="display:flex;justify-content:space-between">
             <span>🏪 ${esc(store)} (${v.count} ${v.count===1?"item":"itens"})</span><b>${money(v.total)}</b></div>`).join("")}
         </div>`:""; })()}
-      ${diff!=null?`<p style="text-align:right;font-weight:600">Caixa ${money(state.checkoutValue)} · ${Math.abs(diff)<0.005?"bateu certinho ✓":diff>0?money(diff)+" a mais":money(-diff)+" a menos"}</p>`:""}
+      ${diff!=null?`<p style="text-align:right;font-weight:600">Caixa ${money(state.checkoutValue)} · ${total<0.005?"nenhum item pego ainda para comparar com o subtotal ("+money(total)+")":Math.abs(diff)<0.005?"bateu certinho com o subtotal pego ✓":diff>0?money(diff)+" a mais que o subtotal pego":money(-diff)+" a menos que o subtotal pego"}</p>`:""}
     </div>
     ${missing.length?`<div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;margin-top:16px">
         <h2 style="margin:8px 0">Ainda falta pegar (${missing.length})</h2>
-        ${goal!=null?`<span class="badge ${remaining<0?"expired":"ok"}" style="font-size:14px;padding:6px 12px;white-space:nowrap">${remaining<0?"Saldo estourado: passou "+money(-remaining):"Saldo: "+money(remaining)}</span>`
+        ${goal!=null?`<span class="badge ${remaining<-0.005?"expired":Math.abs(remaining)<=0.005?"warn":"ok"}" style="font-size:14px;padding:6px 12px;white-space:nowrap">${remaining<-0.005?"Saldo estourado: passou "+money(-remaining):Math.abs(remaining)<=0.005?"Cota alcançada: saldo R$ 0,00":"Saldo: "+money(remaining)}</span>`
           :`<span class="badge" style="font-size:14px;padding:6px 12px">Defina a meta acima para ver o saldo</span>`}
       </div>
-      ${goal!=null?`<p class="dim" style="font-size:14px;margin:0 0 4px">Meta ${money(goal)} − já pegou ${money(total)} = ${remaining<0?"passou "+money(-remaining)+" do limite":"restam "+money(remaining)+" para os itens que faltam"}. Conforme você pega cada produto, o saldo abate.</p>`:""}
+      ${goal!=null?`<p class="dim" style="font-size:14px;margin:0 0 4px">Meta ${money(goal)} − já pegou ${money(total)} = ${remaining<-0.005?"passou "+money(-remaining)+" da meta de "+money(goal):Math.abs(remaining)<=0.005?"você já alcançou sua cota de planejamento de compras":"restam "+money(remaining)+" para os itens que faltam"}. Conforme você pega cada produto, o saldo abate.</p>`:""}
       <p class="dim" style="font-size:14px;margin:0 0 8px">Toque num item para abrir o scanner dele e seguir o cadastro.</p>
       <ul>${missing.map(missingLine).join("")}</ul>`:""}`;
   document.getElementById("summary").style.display="block";
