@@ -123,7 +123,7 @@ function computePerBase(type,size,price){ const b=packageBase(type,size); return
 function parseSizeText(text){ const m=String(text).trim().toLowerCase().match(/([\d.,]+)\s*(kg|g|ml|l)\b/); if(!m) return null; const a=parseDec(m[1]); if(a==null||a<=0) return null; return{measureType:m[2]==="l"?"L":m[2],packageSize:a}; }
 function initialState(){
   const cat=(name,items)=>({id:uid(),name,items:items.map(([n,p])=>newItem(n,p||"unit"))});
-  return {checkoutValue:null,budgetGoal:null,compareOptions:[],currentStore:"",stores:[],storeLocations:[],priceHistory:[],receiptCheck:null,categories:[
+  return {checkoutValue:null,budgetGoal:null,compareOptions:[],currentStore:"",sharePricesOptIn:false,stores:[],storeLocations:[],priceHistory:[],receiptCheck:null,categories:[
     cat("Higiene e limpeza",[["Papel higiênico"],["Papel toalha"],["Sabão para lavar roupa"],["Detergente"],["Água sanitária"]]),
     cat("Descartáveis",[["Prato descartável"]]),
     cat("Mercearia",[["Arroz"],["Farinha"],["Macarrão"],["Batata palha"],["Lata de milho"],["Azeitona"],["Creme de cebola"]]),
@@ -140,12 +140,13 @@ if(state.budgetGoal===undefined) state.budgetGoal=null;
 if(!Array.isArray(state.compareOptions)) state.compareOptions=[];
 if(state.receiptCheck===undefined) state.receiptCheck=null;
 if(state.currentStore===undefined) state.currentStore="";
+if(state.sharePricesOptIn===undefined) state.sharePricesOptIn=false;
 if(!Array.isArray(state.stores)) state.stores=[];
 if(!Array.isArray(state.storeLocations)) state.storeLocations=[];
 if(!Array.isArray(state.priceHistory)) state.priceHistory=[];
 for(const c of state.categories) for(const i of c.items){ i.measureType=i.measureType||"unidade"; if(i.packageSize===undefined)i.packageSize=null; if(i.pricePerBase===undefined)i.pricePerBase=null; if(i.specs===undefined)i.specs=""; if(i.unitsPerPackage===undefined)i.unitsPerPackage=null; if(!i.packageType)i.packageType="unidade"; if(i.innerUnitLabel===undefined)i.innerUnitLabel=""; if(i.store===undefined)i.store=""; }
 let onlyMissing=false, expandedId=null, editingId=null, checkoutOpen=false, confirmDelete=null, scanTarget=null;
-let geoMsg="", geoBusy=false, pendingGeo=null;
+let geoMsg="", geoBusy=false, pendingGeo=null, shareMsg="";
 function distanceMeters(aLat,aLon,bLat,bLon){
   const rad=Math.PI/180, dLat=(bLat-aLat)*rad, dLon=(bLon-aLon)*rad;
   const h=Math.sin(dLat/2)**2+Math.cos(aLat*rad)*Math.cos(bLat*rad)*Math.sin(dLon/2)**2;
@@ -258,6 +259,20 @@ function totals(){ let total=0,picked=0,pickedSum=0,estimated=0;
     if(i.checked){picked++;pickedSum+=subtotal(i);} }
   return{total,picked,pickedSum,estimated}; }
 
+function bestDeals(){
+  const groups=new Map();
+  for(const e of (state.priceHistory||[]).filter(x=>x.comparable!=null)){
+    const key=e.productKey+"|"+e.comparableKind;
+    if(!groups.has(key)) groups.set(key,new Map());
+    const byStore=groups.get(key), k=normalizeKeyText(e.store), cur=byStore.get(k);
+    if(!cur||e.at>cur.at) byStore.set(k,e);
+  }
+  return [...groups.values()]
+    .map(byStore=>[...byStore.values()].sort((a,b)=>a.comparable-b.comparable))
+    .filter(rows=>rows.length>=2)
+    .map(rows=>({best:rows[0],worst:rows[rows.length-1],saving:rows[rows.length-1].comparable-rows[0].comparable}))
+    .filter(d=>d.saving>0.005).sort((a,b)=>b.saving-a.saving).slice(0,3);
+}
 function render(){
   const t=totals(), pct=t.total?Math.round(t.picked/t.total*100):0;
   let h=`<section><div style="display:flex;justify-content:space-between;align-items:end">
@@ -266,7 +281,20 @@ function render(){
     <div style="font-size:24px;font-weight:700;color:var(--accent)">${pct}%</div></div>
     <div class="bar"><div style="width:${pct}%"></div></div>
     <button class="btn primary" data-act="scanTop" type="button" style="width:100%;min-height:64px;font-size:20px;margin:12px 0">▦ Escanear produto</button>
-    <div style="background:var(--surface);border-radius:16px;padding:12px 16px;margin-bottom:12px">
+    <div style="background:var(--surface);border-radius:24px;padding:16px;margin-bottom:12px;border:1px solid var(--border)">
+      <h2 style="margin:0">Planejamento da compra</h2>
+      <p class="dim" style="font-size:14px;margin:4px 0">Defina quanto a família pode gastar; eu vou abatendo a cada item pego.</p>
+      <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;text-align:center;margin-top:8px">
+        <div style="background:var(--alt);border-radius:16px;padding:8px"><span class="meta">META</span><b style="font-size:18px">${state.budgetGoal!=null?money(state.budgetGoal):"—"}</b></div>
+        <div style="background:var(--alt);border-radius:16px;padding:8px"><span class="meta">JÁ PEGOU</span><b style="font-size:18px">${money(t.pickedSum)}</b></div>
+        <div style="background:var(--alt);border-radius:16px;padding:8px"><span class="meta">RESTA DO LIMITE</span><b style="font-size:18px;color:${state.budgetGoal!=null&&state.budgetGoal-t.pickedSum<0?"var(--danger)":"var(--ok)"}">${state.budgetGoal!=null?money(state.budgetGoal-t.pickedSum):"—"}</b></div>
+      </div>
+      ${state.budgetGoal!=null&&state.budgetGoal>0?`<div class="bar" role="progressbar" aria-label="Uso da meta" aria-valuenow="${Math.min(100,Math.round(t.pickedSum/state.budgetGoal*100))}" aria-valuemin="0" aria-valuemax="100"><div style="width:${Math.min(100,t.pickedSum/state.budgetGoal*100)}%;${t.pickedSum>state.budgetGoal?"background:var(--danger)":""}"></div></div>`:""}
+      <label style="margin-top:8px"><span>Meta de compra da família (R$)</span>
+        <input id="homeGoal" inputmode="decimal" placeholder="Ex.: 2.000,00" value="${decText(state.budgetGoal)}" aria-label="Meta de compra da família" style="font-size:18px;font-weight:600"></label>
+    </div>
+    <div style="background:var(--surface);border-radius:24px;padding:16px;margin-bottom:12px;border:1px solid var(--border)">
+      <h2 style="margin:0 0 8px">Onde estou comprando</h2>
       <label><span>Loja atual (origem da compra)</span>
         <input id="currentStoreInput" placeholder="Ex.: Assaí, mercantil do bairro…" aria-label="Loja atual, origem da compra"
           value="${esc(state.currentStore||"")}" style="font-size:18px;font-weight:600"></label>
@@ -279,11 +307,42 @@ function render(){
         ?`Produtos pegos agora ficam registrados em “${esc(state.currentStore.trim())}”, com preço no histórico para comparar entre lojas.`
         :"Informe onde você está comprando: os produtos pegos ganham origem e o preço entra no histórico por loja."}</p>
     </div>
-    <div style="display:flex;gap:8px;flex-wrap:wrap">
+    <h2 style="margin:20px 0 8px">Ferramentas</h2>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+      ${[["compare","🧮","Calculadora: pacote mais barato","Qual pacote compensa por unidade"],
+         ["receipt","🧾","Confere: nota × minha lista","Quantidade e preço da nota batem?"],
+         ["prices","🏪","Preços por loja","Onde cada produto está mais em conta"],
+         ["summary","🛒","Resumo da compra","Carrinho, meta e o que falta pegar"]]
+        .map(([act,icon,title,sub])=>`<button data-act="${act}" type="button"
+          style="background:var(--surface);border:1px solid var(--border);border-radius:24px;padding:16px;text-align:left">
+          <span style="font-size:24px" aria-hidden="true">${icon}</span>
+          <b style="display:block;margin-top:4px">${title}</b>
+          <span class="dim" style="font-size:14px">${sub}</span></button>`).join("")}
+    </div>
+    <div style="background:var(--surface);border-radius:24px;padding:16px;margin-top:12px;border:1px solid var(--border)">
+      <h2 style="margin:0">Onde está mais em conta</h2>
+      ${bestDeals().length?`<ul style="background:none;overflow:visible;display:grid;gap:8px;margin-top:8px">${bestDeals().map(d=>`
+        <li style="background:var(--okbg);border-radius:16px;padding:12px;border:0">
+          <b>${esc(d.best.name)}${d.best.brand?" · "+esc(d.best.brand):""}</b>
+          <p style="font-size:14px;margin:4px 0 0">Mais em conta no <b>${esc(d.best.store)}</b>: ${unitCost(d.best.comparable)} ${esc(d.best.comparableLabel)}
+          · no ${esc(d.worst.store)}: ${unitCost(d.worst.comparable)} ${esc(d.worst.comparableLabel)}
+          · <b style="color:var(--ok)">economia de ${unitCost(d.saving)} ${esc(d.best.comparableLabel)}</b></p>
+        </li>`).join("")}</ul>`
+      :`<p class="dim" style="font-size:14px">Registre o mesmo produto em duas lojas (pegando ou pelo botão “Registrar preço”) que eu mostro aqui onde ele está mais barato — para decidir antes de sair de casa.</p>`}
+      <button data-act="prices" type="button" style="font-weight:800;color:var(--accent);text-decoration:underline;background:none;border:0;padding:4px 0">Ver todos os preços por loja →</button>
+    </div>
+    <div style="background:var(--surface);border-radius:24px;padding:16px;margin-top:12px;border:1px solid var(--border)">
+      <h2 style="margin:0">Compartilhar preços (opcional)</h2>
+      <p class="dim" style="font-size:14px">Só compartilha se você ligar e tocar no botão. Nada dos seus costumes de compra sai daqui sem a sua escolha.</p>
+      <label style="display:flex;align-items:center;gap:12px;font-weight:700">
+        <input type="checkbox" id="shareOptIn" aria-label="Permitir compartilhar preços" ${state.sharePricesOptIn?"checked":""} style="width:28px;height:28px">
+        Quero poder compartilhar os preços que registrei</label>
+      <button class="btn primary" id="sharePricesBtn" type="button" ${state.sharePricesOptIn?"":"disabled style=\"opacity:.4\""}
+        style="width:100%;margin-top:8px">Compartilhar resumo de preços</button>
+      ${shareMsg?`<p style="font-size:14px;font-weight:600" aria-live="polite">${esc(shareMsg)}</p>`:""}
+    </div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">
       <button class="pill ${onlyMissing?"on":""}" data-act="onlyMissing" type="button">Só o que falta</button>
-      <button class="pill" data-act="compare" type="button">Calculadora: pacote mais barato</button>
-      <button class="pill" data-act="prices" type="button">Preços por loja</button>
-      <button class="pill" data-act="receipt" type="button">Confere: nota × minha lista</button>
       <button class="pill" data-act="uncheckAll" type="button">Desmarcar todos (nova compra)</button>
     </div></section>`;
 
@@ -479,6 +538,7 @@ function bind(){
     else if(act==="expand") expandedId=expandedId===id?null:id;
     else if(act==="editToggle"){ editingId=editingId===id?null:id; expandedId=id; }
     else if(act==="prices"){ openPrices(); return; }
+    else if(act==="summary"){ openSummary(); return; }
     else if(act==="storeChip") state.currentStore=v||"";
     else if(act==="recordPrice"){ const i=findItem(cat,id); if(i){ if(state.currentStore.trim()) i.store=state.currentStore.trim(); recordPrice(i); } }
     else if(act==="detail"){ openDetail(cat,id); return; }
@@ -493,6 +553,20 @@ function bind(){
     else if(act==="scanItem"){ scanTarget={catId:cat,itemId:id}; openScanner(); return; }
     save(); render();
   });
+  const homeGoal=document.getElementById("homeGoal");
+  if(homeGoal) homeGoal.addEventListener("change",()=>{ state.budgetGoal=parseDec(homeGoal.value); save(); render(); });
+  const shareOpt=document.getElementById("shareOptIn");
+  if(shareOpt) shareOpt.onchange=()=>{ state.sharePricesOptIn=shareOpt.checked; save(); render(); };
+  const shareBtn=document.getElementById("sharePricesBtn");
+  if(shareBtn) shareBtn.onclick=async()=>{
+    const lines=(state.priceHistory||[]).filter(e=>e.comparable!=null).slice(-20)
+      .map(e=>`${e.name}${e.brand?" "+e.brand:""} — ${e.store}: ${unitCost(e.comparable)} ${e.comparableLabel}`);
+    const text=lines.length?"Preços que registrei:\n"+lines.join("\n"):"Ainda não registrei preços por loja.";
+    try{
+      if(navigator.share) await navigator.share({title:"Preços por loja",text});
+      else{ await navigator.clipboard.writeText(text); shareMsg="Resumo copiado: cole no WhatsApp, Instagram ou Facebook."; render(); }
+    }catch{}
+  };
   const locateBtn=document.getElementById("locateStoreBtn");
   if(locateBtn) locateBtn.onclick=locateStore;
   const storeInput=document.getElementById("currentStoreInput");
