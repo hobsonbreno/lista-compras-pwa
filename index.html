@@ -179,6 +179,7 @@ if(state.discardedReceiptNotice===undefined) state.discardedReceiptNotice=false;
   const NON_ITEM=/valor total|subtotal|troco|desconto|trib|imposto|cartao|credito|debito|\bpix\b|dinheiro|pagamento|consumidor|chave de acesso|nfce|emissao|contingencia|pendente de autorizacao|obrigado|mastercard|\bvisa\b|fonte:? ibpt|valor aprox|protocolo|documento auxiliar|danfe|qtd\.? total|quantidade total|forma de pagamento/;
   const plain=v=>String(v||"").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"");
   const r=state.receiptCheck;
+  if(r) r.store=canonicalStoreName(r.store);
   if(r){
     const junkStore=(r.store||"").trim()!==""&&!isPlausibleStoreName(r.store);
     const junkItem=(r.items||[]).some(i=>NON_ITEM.test(plain(i.name)));
@@ -186,19 +187,41 @@ if(state.discardedReceiptNotice===undefined) state.discardedReceiptNotice=false;
       state.receiptCheck=null; state.discardedReceiptNotice=true;
     }
   }
+  state.currentStore=canonicalStoreName(state.currentStore||"");
   if((state.currentStore||"").trim()&&!isPlausibleStoreName(state.currentStore)) state.currentStore="";
-  state.stores=(state.stores||[]).filter(x=>isPlausibleStoreName(x));
-  state.storeLocations=(state.storeLocations||[]).filter(l=>isPlausibleStoreName(l.store));
-  state.priceHistory=(state.priceHistory||[]).filter(e=>isPlausibleStoreName(e.store));
-  for(const c of state.categories) for(const i of c.items)
+  state.stores=(state.stores||[]).map(canonicalStoreName).filter(x=>isPlausibleStoreName(x));
+  state.storeLocations=(state.storeLocations||[]).map(l=>({...l,store:canonicalStoreName(l.store)})).filter(l=>isPlausibleStoreName(l.store));
+  state.priceHistory=(state.priceHistory||[]).map(e=>({...e,store:canonicalStoreName(e.store)})).filter(e=>isPlausibleStoreName(e.store));
+  for(const c of state.categories) for(const i of c.items){
+    i.store=canonicalStoreName(i.store||"");
     if((i.store||"").trim()&&!isPlausibleStoreName(i.store)) i.store="";
+  }
   for(const purchase of state.purchases||[]){
+    purchase.store=canonicalStoreName(purchase.store||"");
+    for(const i of purchase.items||[]) i.store=canonicalStoreName(i.store||"");
     const pr=purchase.receipt;
+    if(pr) pr.store=canonicalStoreName(pr.store);
     if(pr&&(((pr.store||"").trim()&&!isPlausibleStoreName(pr.store))||(pr.items||[]).some(i=>NON_ITEM.test(plain(i.name)))||!(pr.items||[]).length))
       purchase.receipt=null;
   }
+  // Nota guardada sem compra vinculada e carrinho vazio (compra ja
+  // finalizada): liga sozinha a compra finalizada que casa com os
+  // itens da nota, em vez de comparar com carrinho de 0 itens.
+  const kept=state.receiptCheck;
+  if(kept&&!kept.purchaseId&&!state.categories.some(c=>c.items.some(i=>i.checked))){
+    const purchase=findPurchaseForReceipt(kept);
+    if(purchase){
+      kept.purchaseId=purchase.id;
+      purchase.receipt=JSON.parse(JSON.stringify(kept));
+      state.receiptTargetPurchaseId=purchase.id;
+      if(!(purchase.store||"").trim()&&(kept.store||"").trim()) purchase.store=kept.store.trim();
+    }
+  }
 })();
 let onlyMissing=false, onlySaved=false, expandedId=null, editingId=null, checkoutOpen=false, confirmDelete=null, scanTarget=null;
+// Categorias recolhidas ao tocar no nome (preferencia do aparelho).
+let collapsedCats=new Set();
+try{ collapsedCats=new Set(JSON.parse(localStorage.getItem("lista-compras-collapsed-cats")||"[]")); }catch{}
 let geoMsg="", geoBusy=false, pendingGeo=null, shareMsg="";
 let geoDenied=false, geoLive=false, geoWatchId=null, geoLastFetch=null;
 let identifyGeoDenied=false, identifyLive=false, identifyWatchId=null, identifyLastFetch=null;
@@ -216,8 +239,20 @@ function sameStore(a,b){
   return ta.some(t=>tb.has(t));
 }
 // Sugestao de loja lixo/OCR (ex.: "2? VALPARALSO") nao vira chip.
-function isPlausibleStoreName(raw){
+// VALPARAISO e nome real de loja (confirmado pelo usuario): aceito
+// sempre, e leitura OCR trocada (VALPARALSO/VALPARATSO) e corrigida
+// para o nome certo em vez de descartar a nota/loja.
+function canonicalStoreName(raw){
   const name=String(raw||"").trim();
+  if(!name) return "";
+  if(normalizeKeyText(name)==="val paraiso") return "VALPARAISO";
+  return name.split(/\s+/).map(token=>
+    ["valparaiso","valparalso","valparatso"].includes(normalizeKeyText(token))
+      ?"VALPARAISO":token).join(" ");
+}
+function isPlausibleStoreName(raw){
+  const name=canonicalStoreName(raw);
+  if(normalizeKeyText(name).split(" ").includes("valparaiso")) return true;
   if(name.length<3||name.length>60) return false;
   if(/[?¿!|\\<>@#$%^*_~`]/.test(name)) return false;
   const letters=(name.match(/[a-zà-ú]/gi)||[]).length;
@@ -244,12 +279,14 @@ function cleanStoreSuggestions(stores){
   const out=[];
   const dirt=name=>(name.match(/[^a-zà-ú0-9 ]/gi)||[]).length*2+(name===name.toUpperCase()&&/[a-zà-ú]/i.test(name)?1:0);
   for(const raw of stores||[]){
-    const name=String(raw||"").trim();
+    const name=canonicalStoreName(raw);
     if(!isPlausibleStoreName(name)) continue;
     const norm=normalizeKeyText(name);
     const dup=out.findIndex(x=>{ const xn=normalizeKeyText(x);
       return xn===norm||(norm.length>=6&&xn.length>=6&&editDistance(xn,norm)<=2); });
-    if(dup>=0){ if(dirt(name)<dirt(out[dup])) out[dup]=name; continue; }
+    if(dup>=0){ const known=x=>normalizeKeyText(x).split(" ").includes("valparaiso");
+      if(known(name)&&!known(out[dup])) out[dup]=name;
+      else if(!known(out[dup])&&dirt(name)<dirt(out[dup])) out[dup]=name; continue; }
     out.push(name);
   }
   return out;
@@ -506,12 +543,20 @@ function render(){
   for(const cat of state.categories){
     const pickedInCat=cat.items.filter(i=>i.checked).length;
     const visible=cat.items.filter(i=>(!onlyMissing||!i.checked)&&(!onlySaved||i.saved)).slice().sort((a,b)=>a.checked-b.checked);
-    h+=`<section><h2>${esc(cat.name)}<span class="count">${pickedInCat}/${cat.items.length}</span><span class="spacer"></span>
+    const collapsed=collapsedCats.has(cat.id);
+    h+=`<section><h2><button data-act="toggleCat" data-cat="${cat.id}" type="button" aria-expanded="${!collapsed}"
+      aria-label="${collapsed?"Expandir":"Recolher"} categoria ${esc(cat.name)}"
+      style="background:none;border:0;padding:4px 0;font:inherit;color:inherit;display:flex;align-items:center;gap:8px;text-align:left;min-height:44px">
+      <span aria-hidden="true" style="color:var(--dim);display:inline-block;${collapsed?"transform:rotate(-90deg)":""}">▾</span>
+      <span>${esc(cat.name)}</span><span class="count">${pickedInCat}/${cat.items.length}</span>
+      ${collapsed?`<span style="font-size:13px;font-weight:600;color:var(--dim)">recolhida · toque para expandir</span>`:""}
+      </button><span class="spacer"></span>
       <button class="iconbtn" data-act="renameCat" data-cat="${cat.id}" type="button" aria-label="Renomear ${esc(cat.name)}">✎</button>
       ${confirmDelete===cat.id
         ? `<button class="dangerbg" data-act="deleteCat" data-cat="${cat.id}" type="button">Remover categoria?</button>`
         : `<button class="iconbtn" data-act="askDelete" data-id="${cat.id}" type="button" aria-label="Remover ${esc(cat.name)}">🗑</button>`}
-      </h2><ul>`;
+      </h2>${collapsed?"":"<ul>"}`;
+    if(collapsed){ h+=`</section>`; continue; }
     if(!visible.length) h+=`<li style="padding:16px" class="dim">${onlySaved?"Nenhum produto salvo nesta categoria. Toque em “Salvar produto” dentro do produto.":onlyMissing?"Tudo pego nesta categoria.":"Nenhum item aqui ainda."}</li>`;
     for(const item of visible){
       const exp=expiryNote(item.expiry);
@@ -713,6 +758,8 @@ function bind(){
     if(act==="scanTop"){ scanTarget=null; openScanner(); return; }
     else if(act==="compare"){ openCompare(); return; }
     else if(act==="receipt"){ openReceipt(); return; }
+    else if(act==="toggleCat"){ if(collapsedCats.has(cat)) collapsedCats.delete(cat); else collapsedCats.add(cat);
+      try{ localStorage.setItem("lista-compras-collapsed-cats",JSON.stringify([...collapsedCats])); }catch{} }
     else if(act==="onlyMissing") onlyMissing=!onlyMissing;
     else if(act==="onlySaved") onlySaved=!onlySaved;
     else if(act==="purchases"){ openPurchases(); return; }
@@ -2240,19 +2287,32 @@ function parseReceiptText(text){
     .filter((i,idx,arr)=>idx===0||JSON.stringify(i)!==JSON.stringify(arr[idx-1]));
   const finalTotal=total!=null?total:(cleanItems.length
     ?Math.round(cleanItems.reduce((sum,i)=>sum+(i.total||0),0)*100)/100:null);
-  return {store:isPlausibleStoreName(store)?store:"",total:finalTotal,items:cleanItems,contingency,accessKeyFound:extractAccessKey(text)};
+  const canonStore=canonicalStoreName(store);
+  return {store:isPlausibleStoreName(canonStore)?canonStore:"",total:finalTotal,items:cleanItems,contingency,accessKeyFound:extractAccessKey(text)};
 }
 function normalizeName(name){
   const stop=new Set(["de","da","do","das","dos","com","sem","un","und","kg","g","ml","l","pct","pc","cx","tipo","pet","brasil","original"]);
   const synonyms={refrig:"refrigerante",refri:"refrigerante"};
+  // Marca de refrigerante na nota ("REFRIG PEPSI PET 1L") casa com o
+  // item generico "Refrigerante" da lista, e vice-versa.
+  const sodaBrands=new Set(["pepsi","coca","guarana","fanta","sprite","schweppes","kuat","sukita"]);
   return String(name||"").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"")
     .replace(/[^a-z0-9 ]/g," ").split(/\s+/).map(t=>synonyms[t]||t)
-    .filter(t=>t.length>1&&!stop.has(t)&&!/^\d+$/.test(t)&&!/^\d+(l|ml|kg|g)$/.test(t));
+    .filter(t=>t.length>1&&!stop.has(t)&&!/^\d+$/.test(t)&&!/^\d+(l|ml|kg|g)$/.test(t))
+    .flatMap(t=>sodaBrands.has(t)?[t,"refrigerante"]:[t]);
 }
 function nameScore(a,b){
   const ta=new Set(normalizeName(a)), tb=new Set(normalizeName(b));
   if(!ta.size||!tb.size) return 0;
-  const matched=[...ta].filter(t=>tb.has(t)).length;
+  // Casa token igual, abreviacao da nota (prefixo: REFRIG x
+  // refrigerante) e erro de OCR de 1 letra em palavra longa.
+  const pool=[...tb]; let matched=0;
+  for(const t of ta){
+    const idx=pool.findIndex(u=>u===t
+      ||(Math.min(t.length,u.length)>=4&&(t.startsWith(u)||u.startsWith(t)))
+      ||(t.length>=5&&u.length>=5&&t[0]===u[0]&&editDistance(t,u)<=1));
+    if(idx>=0){ matched++; pool.splice(idx,1); }
+  }
   if(!matched) return 0;
   return 0.6*(matched/Math.min(ta.size,tb.size))+0.4*(matched/new Set([...ta,...tb]).size);
 }
@@ -2327,7 +2387,25 @@ function compareReceipt(receipt,purchase){
   const receiptTotal=receipt.total!=null?receipt.total:receipt.items.reduce((a,r)=>a+(r.total||0),0);
   return {divergences,okCount,okItems,cartTotal,receiptTotal,pickedCount:picked.length};
 }
-let receiptError="";
+// Compra finalizada (sem nota) cujos produtos casam com os itens da
+// nota: vincula a nota sozinha quando o carrinho ja foi finalizado
+// (0 itens pegos), em vez de dizer "fora da lista".
+function findPurchaseForReceipt(receipt){
+  let best=null,bestHits=0;
+  for(const purchase of state.purchases||[]){
+    if(purchase.receipt) continue;
+    const hits=(receipt.items||[]).filter(r=>
+      (purchase.items||[]).some(item=>
+        (r.code&&item.barcode&&r.code===item.barcode)
+        ||nameScore(r.name,(item.brand||"")+" "+item.name)>=0.4)).length;
+    const totalClose=receipt.total!=null
+      &&Math.abs(receipt.total-purchase.total)<0.01
+      &&(purchase.items||[]).length===(receipt.items||[]).length;
+    if((hits>0||totalClose)&&hits>=bestHits){ best=purchase; bestHits=hits; }
+  }
+  return best;
+}
+let receiptError="", receiptPhotoPreview="", receiptBusy=false;
 function saveReceipt(parsed,source,accessKey){
   if(!parsed.items.length){
     receiptError=(parsed.contingency||accessKeyContingency(accessKey||extractAccessKey(parsed.accessKeyFound||"")))
@@ -2340,8 +2418,13 @@ function saveReceipt(parsed,source,accessKey){
     receiptError="O texto/foto trouxe a nota da chave "+formatAccessKey(foundKey)+", diferente da chave "+formatAccessKey(accessKey)+" que você informou. Não misturei as notas: confira e envie só a nota certa.";
     receiptFallback={accessKey,officialUrl:SEFAZ_CE_URL}; openReceipt(); return;
   }
-  const purchaseId=state.receiptTargetPurchaseId||"";
-  state.receiptCheck={checkedAt:Date.now(),source,accessKey:accessKey||foundKey||"",contingency:!!parsed.contingency||accessKeyContingency(accessKey||foundKey||""),purchaseId,store:parsed.store||"",total:parsed.total,items:parsed.items};
+  parsed.store=canonicalStoreName(parsed.store||"");
+  let purchaseId=state.receiptTargetPurchaseId||"";
+  if(!purchaseId&&!state.categories.some(c=>c.items.some(i=>i.checked))){
+    const auto=findPurchaseForReceipt({items:parsed.items,total:parsed.total});
+    if(auto){ purchaseId=auto.id; state.receiptTargetPurchaseId=auto.id; }
+  }
+  state.receiptCheck={checkedAt:Date.now(),source,accessKey:accessKey||foundKey||"",contingency:!!parsed.contingency||accessKeyContingency(accessKey||foundKey||""),purchaseId,imageDataUrl:parsed.imageDataUrl||"",store:parsed.store||"",total:parsed.total,items:parsed.items};
   state.discardedReceiptNotice=false;
   const linkedPurchase=purchaseId?(state.purchases||[]).find(x=>x.id===purchaseId):null;
   if(linkedPurchase){
@@ -2364,7 +2447,7 @@ function saveReceipt(parsed,source,accessKey){
       pseudo.barcode=String(r.code||"").replace(/\D/g,"").length>=12?r.code:"";
       pseudo.store=parsed.store.trim(); recordPrice(pseudo,parsed.store.trim()); }
   }
-  receiptError=""; receiptFallback=null; save(); openReceipt();
+  receiptError=""; receiptFallback=null; receiptBusy=false; save(); openReceipt();
 }
 async function fetchReceiptItems(url){
   try{
@@ -2419,11 +2502,28 @@ async function handleReceiptQr(content){
   if(key && content.replace(/\D/g,"").length<=48){ handleReceiptKey(key); return; }
   saveReceipt(parseReceiptText(content),"qr",key);
 }
+async function receiptPhotoDataUrl(file){
+  try{
+    const bitmap=await createImageBitmap(file);
+    const scale=Math.min(1,1200/Math.max(bitmap.width,bitmap.height));
+    const canvas=document.createElement("canvas");
+    canvas.width=Math.round(bitmap.width*scale);
+    canvas.height=Math.round(bitmap.height*scale);
+    canvas.getContext("2d").drawImage(bitmap,0,0,canvas.width,canvas.height);
+    return canvas.toDataURL("image/jpeg",0.8);
+  }catch{ return ""; }
+}
 async function handleReceiptPhoto(file){
+  receiptPhotoPreview=await receiptPhotoDataUrl(file);
+  receiptBusy=true; receiptError=""; openReceipt();
   try{
     const text=await ocrPhoto(file);
-    saveReceipt(parseReceiptText(text),"foto");
+    const parsed=parseReceiptText(text);
+    parsed.imageDataUrl=receiptPhotoPreview;
+    receiptBusy=false;
+    saveReceipt(parsed,"foto");
   }catch{
+    receiptBusy=false;
     receiptError="Não consegui ler a foto da nota. Cole o texto dela ou tente outra foto.";
     openReceipt();
   }
@@ -2478,6 +2578,13 @@ function openReceipt(){
       <label><span>Ou cole o texto da consulta da SEFAZ / da nota</span>
         <textarea id="receiptText" rows="4" placeholder="Cole aqui o texto da nota (da consulta oficial ou da nota impressa)…" style="width:100%"></textarea></label>
       <button class="btn" id="receiptPaste" type="button" style="background:var(--alt);min-height:52px">Importar itens do texto e conferir</button>
+      ${receiptBusy?`<p style="text-align:center;font-weight:700" aria-live="polite">Lendo a nota e comparando com os itens pagos…</p>`:""}
+      ${receiptPhotoPreview&&(receiptBusy||receiptError)?`
+      <figure style="background:var(--surface);border:1px solid var(--border);border-radius:16px;padding:12px 16px;margin:0">
+        <figcaption style="font-weight:800;margin-bottom:8px">🧾 Nota digitalizada (foto que você enviou)</figcaption>
+        <img src="${receiptPhotoPreview}" alt="Foto digitalizada da nota fiscal enviada" style="width:100%;max-height:384px;object-fit:contain;border-radius:12px">
+        <p class="dim" style="font-size:14px" aria-live="polite">${receiptBusy?"Lendo os itens desta nota…":"Não consegui ler os itens desta foto. Tente foto mais perto, com luz, pegando a seção de itens — ou cole o texto da nota."}</p>
+      </figure>`:""}
       ${receiptError?`<p role="alert" style="background:var(--warnbg);color:var(--warn);border-radius:12px;padding:10px 12px;font-weight:700">${esc(receiptError)}</p>`:""}
       ${receiptFallback?`
       <div style="background:var(--surface);border-radius:16px;padding:16px">
@@ -2526,6 +2633,42 @@ function openReceipt(){
         <b style="color:${Math.abs(report.receiptTotal-report.cartTotal)<0.01?"var(--ok)":"var(--danger)"}">${money(report.receiptTotal-report.cartTotal)}</b></p>
       <p class="dim" style="font-size:14px">${report.okCount} ${report.okCount===1?"item conferiu":"itens conferiram"} sem divergência · ${receipt.items.length} ${receipt.items.length===1?"item":"itens"} na nota · ${receipt.accessKey?"chave "+esc(formatAccessKey(receipt.accessKey))+" · ":""}conferido em ${new Date(receipt.checkedAt).toLocaleString("pt-BR")}</p>
     </div>
+    <div style="background:var(--surface);border:1px solid var(--border);border-radius:16px;padding:16px;margin-top:12px">
+      <b>🧾 Nota digitalizada</b>
+      ${receipt.imageDataUrl?`
+      <img src="${receipt.imageDataUrl}" alt="Foto digitalizada da nota fiscal conferida" style="width:100%;max-height:480px;object-fit:contain;border-radius:12px;margin-top:8px">
+      <p class="dim" style="font-size:14px">Foto da nota que você enviou — confira os itens lidos abaixo com ela.</p>`
+      :`<p class="dim" style="font-size:14px">Lida por ${receipt.source==="qr"?"QR Code":receipt.source==="chave"?"chave fiscal":receipt.source==="foto"?"foto":"texto"} — abaixo, a nota como foi lida:</p>`}
+      <div style="background:var(--alt);border-radius:12px;padding:12px 16px;font-family:monospace;font-size:14px;margin-top:8px">
+        <p style="text-align:center;font-weight:800;margin:0">${esc(receipt.store||"Loja não identificada")}</p>
+        <hr style="border:0;border-top:1px dashed var(--border);margin:8px 0">
+        ${receipt.items.map((r,i)=>`<p style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;margin:2px 0">
+          <span>${String(i+1).padStart(3,"0")} ${esc(r.name)}</span>
+          <span>${decText(r.qty,r.qty%1===0?0:3)} × ${r.unitPrice!=null?money(r.unitPrice):"—"} = ${money(r.total!=null?r.total:(r.unitPrice!=null?r.qty*r.unitPrice:0))}</span></p>`).join("")}
+        <hr style="border:0;border-top:1px dashed var(--border);margin:8px 0">
+        <p style="display:flex;justify-content:space-between;font-weight:800;margin:0"><span>VALOR TOTAL</span><span>${money(report.receiptTotal)}</span></p>
+        ${receipt.accessKey?`<p style="text-align:center;font-size:12px;word-break:break-all">Chave ${esc(formatAccessKey(receipt.accessKey))}</p>`:""}
+        ${(receipt.contingency||accessKeyContingency(receipt.accessKey||""))?`<p style="text-align:center;font-weight:800;color:var(--warn)">EMITIDA EM CONTINGÊNCIA · Pendente de Autorização</p>`:""}
+      </div>
+    </div>
+    ${(()=>{
+      const paidItems=selectedPurchase?selectedPurchase.items
+        :state.categories.flatMap(c=>c.items).filter(i=>i.checked);
+      return `<div style="background:var(--surface);border:1px solid var(--border);border-radius:16px;padding:16px;margin-top:12px">
+        <b>Itens pagos ${selectedPurchase?"nesta compra":"no carrinho"} × nota</b>
+        ${!paidItems.length
+          ?`<p style="font-weight:600;color:var(--warn)">Nenhum item pago registrado para comparar — finalize a compra no Resumo (ou marque os itens como pegos) e a nota compara com eles.</p>`
+          :paidItems.map(item=>{
+              const inReceipt=receipt.items.some(r=>(r.code&&item.barcode&&r.code===item.barcode)
+                ||nameScore(r.name,(item.brand||"")+" "+item.name)>=0.4);
+              return `<p style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;margin:4px 0">
+                <span style="font-weight:600">${inReceipt?"✓":"⚠"} ${esc((item.brand?item.brand+" ":"")+item.name)}</span>
+                <span class="dim">${money(subtotal(item))} · ${inReceipt?"está na nota":"não veio na nota"}</span></p>`;
+            }).join("")}
+        <p style="display:flex;justify-content:space-between;border-top:1px solid var(--border);padding-top:8px">
+          <span class="dim">Total pago × total da nota</span><b>${money(report.cartTotal)} × ${money(report.receiptTotal)}</b></p>
+      </div>`;
+    })()}
     ${report.okItems.length?`<div style="background:var(--surface);border-radius:16px;padding:12px 16px;margin-top:12px">
       <b style="color:var(--ok)">✓ Conferiu (${report.okItems.length} ${report.okItems.length===1?"item":"itens"})</b>
       ${report.okItems.map(o=>`<p style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;margin:4px 0"><span style="font-weight:600">${esc(o.name)}</span><span class="dim">${esc(o.detail)}</span></p>`).join("")}
