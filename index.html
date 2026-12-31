@@ -164,6 +164,9 @@ if(!Array.isArray(state.priceHistory)) state.priceHistory=[];
 for(const c of state.categories) for(const i of c.items){ i.measureType=i.measureType||"unidade"; if(i.packageSize===undefined)i.packageSize=null; if(i.pricePerBase===undefined)i.pricePerBase=null; if(i.specs===undefined)i.specs=""; if(i.unitsPerPackage===undefined)i.unitsPerPackage=null; if(!i.packageType)i.packageType="unidade"; if(i.innerUnitLabel===undefined)i.innerUnitLabel=""; if(i.store===undefined)i.store=""; }
 let onlyMissing=false, expandedId=null, editingId=null, checkoutOpen=false, confirmDelete=null, scanTarget=null;
 let geoMsg="", geoBusy=false, pendingGeo=null, shareMsg="";
+let geoDenied=false, geoLive=false, geoWatchId=null, geoLastFetch=null;
+let identifyGeoDenied=false, identifyLive=false, identifyWatchId=null, identifyLastFetch=null;
+let summaryConfirmRemove=null;
 function distanceMeters(aLat,aLon,bLat,bLon){
   const rad=Math.PI/180, dLat=(bLat-aLat)*rad, dLon=(bLon-aLon)*rad;
   const h=Math.sin(dLat/2)**2+Math.cos(aLat*rad)*Math.cos(bLat*rad)*Math.sin(dLon/2)**2;
@@ -176,39 +179,132 @@ function sameStore(a,b){
   if(!ta.length||!tb.size) return !!a.trim()&&normalizeKeyText(a)===normalizeKeyText(b);
   return ta.some(t=>tb.has(t));
 }
+// Sugestao de loja lixo/OCR (ex.: "2? VALPARALSO") nao vira chip.
+function isPlausibleStoreName(raw){
+  const name=String(raw||"").trim();
+  if(name.length<3||name.length>60) return false;
+  if(/[?¿!|\\<>@#$%^*_~`]/.test(name)) return false;
+  const letters=(name.match(/[a-zà-ú]/gi)||[]).length;
+  if(letters<3||letters/name.length<0.6) return false;
+  if(/\d{5,}/.test(name)) return false;
+  const norm=normalizeKeyText(name);
+  if(/\b(contingencia|consumidor|chave de acesso|nfce|valor total|obrigado|pendente|autorizacao|documento auxiliar|danfe|tributo|pagamento)\b/.test(norm)) return false;
+  const tokens=norm.split(" ").filter(Boolean);
+  if(tokens.some(t=>t.length>=5&&!/[aeiou]/.test(t))) return false;
+  if(tokens.filter(t=>t.length===1).length>1) return false;
+  return true;
+}
+function editDistance(a,b){
+  const dp=Array.from({length:a.length+1},(_,i)=>[i,...Array(b.length).fill(0)]);
+  for(let j=1;j<=b.length;j++) dp[0][j]=j;
+  for(let i=1;i<=a.length;i++) for(let j=1;j<=b.length;j++)
+    dp[i][j]=Math.min(dp[i-1][j]+1,dp[i][j-1]+1,dp[i-1][j-1]+(a[i-1]===b[j-1]?0:1));
+  return dp[a.length][b.length];
+}
+function cleanStoreSuggestions(stores){
+  const out=[];
+  const dirt=name=>(name.match(/[^a-zà-ú0-9 ]/gi)||[]).length*2+(name===name.toUpperCase()&&/[a-zà-ú]/i.test(name)?1:0);
+  for(const raw of stores||[]){
+    const name=String(raw||"").trim();
+    if(!isPlausibleStoreName(name)) continue;
+    const norm=normalizeKeyText(name);
+    const dup=out.findIndex(x=>{ const xn=normalizeKeyText(x);
+      return xn===norm||(norm.length>=6&&xn.length>=6&&editDistance(xn,norm)<=2); });
+    if(dup>=0){ if(dirt(name)<dirt(out[dup])) out[dup]=name; continue; }
+    out.push(name);
+  }
+  return out;
+}
+function storeChipsHtml(current,attr){
+  const clean=cleanStoreSuggestions(state.stores||[]);
+  if(!clean.length) return "";
+  return `<p class="dim" style="font-size:12px;font-weight:700;margin:12px 0 4px">Lojas conhecidas (toque para usar · × para esquecer)</p>
+  <div style="display:flex;gap:8px;flex-wrap:wrap">${clean.map(store=>
+    `<span style="display:inline-flex;align-items:center;border-radius:99px;background:${current&&normalizeKeyText(current)===normalizeKeyText(store)?"var(--accent)":"var(--alt)"};${current&&normalizeKeyText(current)===normalizeKeyText(store)?"color:var(--on-accent)":""}">
+      <button class="pill" ${attr}="${esc(store)}" type="button" style="background:none;color:inherit">${esc(store)}</button>
+      <button type="button" data-forget-store="${esc(store)}" aria-label="Esquecer loja ${esc(store)}" style="background:none;border:0;padding:8px;font-weight:800;color:inherit;opacity:.7">×</button>
+    </span>`).join("")}</div>`;
+}
+function forgetStore(store){
+  state.stores=(state.stores||[]).filter(x=>normalizeKeyText(x)!==normalizeKeyText(store));
+  state.storeLocations=(state.storeLocations||[]).filter(l=>normalizeKeyText(l.store)!==normalizeKeyText(store));
+  save();
+}
+function geoDeniedHtml(){
+  return `<div role="alert" style="background:var(--warnbg);color:var(--warn);border-radius:16px;padding:12px 16px;margin-top:8px">
+    <b>📍 Permissão de localização negada neste navegador.</b>
+    <p style="margin:4px 0;font-weight:600">Para liberar e pegar a loja pela localização:</p>
+    <ol style="margin:4px 0;padding-left:20px;font-weight:600">
+      <li>Toque no cadeado (ou no ícone de ajustes) ao lado do endereço do site, no topo do navegador.</li>
+      <li>Toque em <b>Permissões</b> (ou <b>Configurações do site</b>).</li>
+      <li>Em <b>Localização</b>, escolha <b>Permitir</b>.</li>
+      <li>Volte aqui e toque de novo em usar minha localização.</li>
+    </ol>
+    <p style="margin:4px 0;font-size:14px;font-weight:600">Se não aparecer: ligue a localização do aparelho e confira em Configurações do aparelho → Apps → navegador (Chrome) → Permissões → Localização → Permitir. Sem liberar, dá para digitar a loja, usar o CNPJ ou puxar da nota fiscal.</p>
+  </div>`;
+}
+async function reverseGeocodeStore(lat,lon){
+  try{
+    const res=await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lon}&zoom=18&accept-language=pt-BR`);
+    const data=await res.json(); const addr=data.address||{};
+    const suggestion=(data.name||"").trim()||[addr.shop,addr.amenity].filter(Boolean).join(" ").trim()
+      ||[addr.road,addr.suburb||addr.neighbourhood].filter(Boolean).join(", ");
+    return isPlausibleStoreName(suggestion)?suggestion:"";
+  }catch{ return ""; }
+}
+async function applyGeoPosition(lat,lon,accuracy){
+  pendingGeo={lat,lon};
+  const acc=accuracy?" · precisão ±"+Math.round(accuracy)+" m":"";
+  const known=(state.storeLocations||[]).map(l=>({...l,dist:distanceMeters(lat,lon,l.lat,l.lon)}))
+    .filter(l=>l.dist<=300).sort((a,b)=>a.dist-b.dist)[0];
+  if(known){
+    state.currentStore=known.store;
+    geoMsg=`📍 Você está em “${known.store}” (loja conhecida, a ${Math.round(known.dist)} m do ponto guardado${acc}).`;
+    save(); render(); return;
+  }
+  if(geoLastFetch&&distanceMeters(lat,lon,geoLastFetch.lat,geoLastFetch.lon)<100&&Date.now()-geoLastFetch.at<30000){
+    geoMsg="🛰 Acompanhando sua localização em tempo real"+acc+". Conforme você anda, a loja atualiza.";
+    render(); return;
+  }
+  geoLastFetch={lat,lon,at:Date.now()};
+  const suggestion=await reverseGeocodeStore(lat,lon);
+  if(suggestion){
+    const fill=(state.stores||[]).find(st=>sameStore(st,suggestion))||suggestion;
+    state.currentStore=fill;
+    geoMsg=`📍 Sugestão pela localização: “${fill}”${acc}. Confira e edite se não for essa loja — o local fica guardado com esse nome.`;
+  }else{
+    geoMsg="📍 Localização obtida"+acc+", mas não identifiquei o nome da loja aqui. Digite o nome que eu guardo este local para reconhecer da próxima vez.";
+  }
+  save(); render();
+}
+function stopLiveGeo(){
+  if(geoWatchId!=null&&"geolocation" in navigator) navigator.geolocation.clearWatch(geoWatchId);
+  geoWatchId=null; geoLive=false;
+}
+function toggleLiveGeo(){
+  if(geoLive){ stopLiveGeo(); geoMsg="Acompanhamento em tempo real parado."; render(); return; }
+  if(!("geolocation" in navigator)){ geoMsg="Este aparelho/navegador não tem geolocalização. Digite a loja."; render(); return; }
+  geoDenied=false; geoMsg="Pedindo sua localização…"; render();
+  geoWatchId=navigator.geolocation.watchPosition(pos=>{
+    geoLive=true;
+    applyGeoPosition(pos.coords.latitude,pos.coords.longitude,pos.coords.accuracy);
+  },err=>{
+    stopLiveGeo();
+    if(err.code===err.PERMISSION_DENIED){ geoDenied=true; geoMsg=""; }
+    else geoMsg="Não consegui acompanhar sua localização agora. Confira se a localização do aparelho está ligada.";
+    render();
+  },{enableHighAccuracy:true,timeout:20000,maximumAge:5000});
+}
 function locateStore(){
   if(!("geolocation" in navigator)){ geoMsg="Este aparelho/navegador não tem geolocalização. Digite a loja."; render(); return; }
-  geoBusy=true; geoMsg="Pedindo sua localização…"; render();
+  geoBusy=true; geoDenied=false; geoMsg="Pedindo sua localização…"; render();
   navigator.geolocation.getCurrentPosition(async pos=>{
-    const lat=pos.coords.latitude, lon=pos.coords.longitude;
-    pendingGeo={lat,lon};
-    const known=(state.storeLocations||[]).map(l=>({...l,dist:distanceMeters(lat,lon,l.lat,l.lon)}))
-      .filter(l=>l.dist<=300).sort((a,b)=>a.dist-b.dist)[0];
-    if(known){
-      state.currentStore=known.store;
-      geoMsg=`📍 Você está em “${known.store}” (loja conhecida, a ${Math.round(known.dist)} m do ponto guardado).`;
-      geoBusy=false; save(); render(); return;
-    }
-    let suggestion="";
-    try{
-      const res=await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lon}&zoom=18&accept-language=pt-BR`);
-      const data=await res.json(); const addr=data.address||{};
-      suggestion=(data.name||"").trim()||[addr.shop,addr.amenity].filter(Boolean).join(" ").trim()
-        ||[addr.road,addr.suburb||addr.neighbourhood].filter(Boolean).join(", ");
-    }catch{}
-    if(suggestion){
-      const fill=(state.stores||[]).find(st=>sameStore(st,suggestion))||suggestion;
-      state.currentStore=fill;
-      geoMsg=`📍 Sugestão pela localização: “${fill}”. Confira e edite se não for essa loja — o local fica guardado com esse nome.`;
-    }else{
-      geoMsg="📍 Localização obtida, mas não identifiquei o nome da loja aqui. Digite o nome que eu guardo este local para reconhecer da próxima vez.";
-    }
-    geoBusy=false; save(); render();
+    await applyGeoPosition(pos.coords.latitude,pos.coords.longitude,pos.coords.accuracy);
+    geoBusy=false; render();
   },err=>{
     geoBusy=false;
-    geoMsg=err.code===err.PERMISSION_DENIED
-      ?"Permissão de localização negada. Digite a loja ou libere a localização do navegador."
-      :"Não consegui obter sua localização agora. Digite a loja.";
+    if(err.code===err.PERMISSION_DENIED){ geoDenied=true; geoMsg=""; }
+    else geoMsg="Não consegui obter sua localização agora. Confira se a localização do aparelho está ligada, ou digite a loja.";
     render();
   },{enableHighAccuracy:true,timeout:15000,maximumAge:60000});
 }
@@ -258,7 +354,7 @@ function recordPrice(item,storeOverride){
     barcode:item.barcode||"",size:item.size||"",pricing:item.pricing,unitPrice:item.unitPrice,
     pricePerKg:item.pricePerKg,comparable:comparable.value,comparableKind:comparable.kind,comparableLabel:comparable.label});
   if(state.priceHistory.length>2000) state.priceHistory=state.priceHistory.slice(-2000);
-  if(!state.stores.some(x=>normalizeKeyText(x)===normalizeKeyText(store))) state.stores=[...state.stores,store].slice(-50);
+  if(isPlausibleStoreName(store)&&!state.stores.some(x=>normalizeKeyText(x)===normalizeKeyText(store))) state.stores=[...state.stores,store].slice(-50);
   return true;
 }
 function historyForItem(item){ const key=productKeyOf(item);
@@ -318,9 +414,12 @@ function render(){
           value="${esc(state.currentStore||"")}" style="font-size:18px;font-weight:600"></label>
       <button class="btn" id="locateStoreBtn" type="button" ${geoBusy?"disabled style=\"opacity:.5\"":""}
         style="background:var(--alt);width:100%;margin-top:8px;font-weight:800">📍 ${geoBusy?"Localizando…":"Usar minha localização para pegar a loja"}</button>
+      <button class="btn" id="liveGeoBtn" type="button" aria-pressed="${geoLive}"
+        style="background:${geoLive?"var(--dangerbg)":"var(--alt)"};color:${geoLive?"var(--danger)":"inherit"};width:100%;margin-top:8px;font-weight:800">${geoLive?"⏹ Parar acompanhamento em tempo real":"🛰 Acompanhar minha localização em tempo real"}</button>
+      ${geoLive?`<p style="font-size:14px;font-weight:600;color:var(--ok);margin:8px 0 0" aria-live="polite">🛰 Acompanhando em tempo real: conforme você anda, a loja atualiza sozinha.</p>`:""}
       ${geoMsg?`<p style="font-size:14px;font-weight:600;margin:8px 0 0" aria-live="polite">${esc(geoMsg)}</p>`:""}
-      ${state.stores.length?`<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">${state.stores.map(store=>
-        `<button class="pill ${normalizeKeyText(state.currentStore)===normalizeKeyText(store)?"on":""}" data-act="storeChip" data-v="${esc(store)}" type="button">${esc(store)}</button>`).join("")}</div>`:""}
+      ${geoDenied?geoDeniedHtml():""}
+      ${storeChipsHtml(state.currentStore||"","data-store-chip")}
       <p class="dim" style="font-size:14px;margin:6px 0 0">${state.currentStore.trim()
         ?`Produtos pegos agora ficam registrados em “${esc(state.currentStore.trim())}”, com preço no histórico para comparar entre lojas.`
         :"Informe onde você está comprando: os produtos pegos ganham origem e o preço entra no histórico por loja."}</p>
@@ -594,12 +693,18 @@ function bind(){
   };
   const locateBtn=document.getElementById("locateStoreBtn");
   if(locateBtn) locateBtn.onclick=locateStore;
+  const liveBtn=document.getElementById("liveGeoBtn");
+  if(liveBtn) liveBtn.onclick=toggleLiveGeo;
+  document.querySelectorAll("[data-store-chip]").forEach(el=>el.onclick=()=>{
+    state.currentStore=el.dataset.storeChip; save(); render(); });
+  document.querySelectorAll("[data-forget-store]").forEach(el=>el.onclick=()=>{
+    forgetStore(el.dataset.forgetStore); render(); });
   const storeInput=document.getElementById("currentStoreInput");
   if(storeInput){
     storeInput.addEventListener("input",()=>{ state.currentStore=storeInput.value; save(); });
     storeInput.addEventListener("change",()=>{
       const v=state.currentStore.trim(); state.currentStore=v;
-      if(v&&!state.stores.some(x=>normalizeKeyText(x)===normalizeKeyText(v))) state.stores=[...state.stores,v].slice(-50);
+      if(v&&isPlausibleStoreName(v)&&!state.stores.some(x=>normalizeKeyText(x)===normalizeKeyText(v))) state.stores=[...state.stores,v].slice(-50);
       if(v&&pendingGeo) state.storeLocations=[...(state.storeLocations||[]).filter(l=>normalizeKeyText(l.store)!==normalizeKeyText(v)),{store:v,lat:pendingGeo.lat,lon:pendingGeo.lon}].slice(-50);
       save(); render();
     });
@@ -1483,7 +1588,7 @@ function applyStoreToMissing(name,coords){
   for(const c of state.categories) for(const i of c.items)
     if(i.checked&&!(i.store||"").trim()){ i.store=name; recordPrice(i,name); }
   state.currentStore=name;
-  if(!state.stores.some(x=>normalizeKeyText(x)===normalizeKeyText(name))) state.stores=[...state.stores,name].slice(-50);
+  if(isPlausibleStoreName(name)&&!state.stores.some(x=>normalizeKeyText(x)===normalizeKeyText(name))) state.stores=[...state.stores,name].slice(-50);
   if(coords) state.storeLocations=[...(state.storeLocations||[]).filter(l=>normalizeKeyText(l.store)!==normalizeKeyText(name)),
     {store:name,lat:coords.lat,lon:coords.lon}].slice(-50);
   save(); render();
@@ -1500,6 +1605,10 @@ function openIdentify(){
     <p class="dim">${missing} ${missing===1?"item pego está":"itens pegos estão"} sem loja informada. Identifique a loja de um destes jeitos que eu atualizo a origem deles e o subtotal por loja.</p>
     <div style="display:grid;gap:12px">
       <button class="btn primary" id="identifyGeo" type="button" style="min-height:56px;font-size:18px">📍 Pegar loja pela minha localização</button>
+      <button class="btn" id="identifyLive" type="button" aria-pressed="${identifyLive}"
+        style="background:${identifyLive?"var(--dangerbg)":"var(--alt)"};color:${identifyLive?"var(--danger)":"inherit"};min-height:56px;font-size:18px;font-weight:800">${identifyLive?"⏹ Parar acompanhamento em tempo real":"🛰 Acompanhar minha localização em tempo real"}</button>
+      ${identifyLive?`<p style="font-size:14px;font-weight:600;color:var(--ok);margin:0" aria-live="polite">🛰 Acompanhando em tempo real: conforme você anda, a sugestão de loja atualiza sozinha.</p>`:""}
+      ${identifyGeoDenied?geoDeniedHtml():""}
       <div style="background:var(--surface);border-radius:24px;padding:16px;border:1px solid var(--border)">
         <label><span>Ou digite o CNPJ da loja (está na nota/placa)</span>
           <input id="identifyCnpj" inputmode="numeric" autocomplete="off" aria-label="CNPJ da loja"
@@ -1516,8 +1625,7 @@ function openIdentify(){
         ${identifyMsg?`<p style="font-size:14px;font-weight:600" aria-live="polite">${esc(identifyMsg)}</p>`:""}
         <button class="btn primary" id="identifyApply" type="button" ${identifyName.trim()?"":"disabled style=\"opacity:.4\""}
           style="width:100%;min-height:56px;font-size:18px">Usar esta loja nos itens sem loja</button>
-        ${state.stores.length?`<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">${state.stores.map(st=>
-          `<button class="pill" data-identify-store="${esc(st)}" type="button">${esc(st)}</button>`).join("")}</div>`:""}
+        ${storeChipsHtml(identifyName,"data-identify-store")}
       </div>
     </div>`;
   document.getElementById("identify").style.display="block";
@@ -1531,6 +1639,8 @@ function openIdentify(){
     if(identifyName.trim()) applyStoreToMissing(identifyName.trim(),identifyCoords); };
   document.querySelectorAll("[data-identify-store]").forEach(el=>el.onclick=()=>{
     identifyName=el.dataset.identifyStore; openIdentify(); });
+  document.querySelectorAll("[data-forget-store]").forEach(el=>el.onclick=()=>{
+    forgetStore(el.dataset.forgetStore); openIdentify(); });
   const cnpjEl=document.getElementById("identifyCnpj");
   cnpjEl.oninput=()=>{ identifyCnpj=cnpjEl.value; const d=cnpjDigits(identifyCnpj);
     cnpjEl.value=formatCnpj(d);
@@ -1550,30 +1660,50 @@ function openIdentify(){
     }catch{ identifyMsg="Não encontrei esse CNPJ na base pública agora. Confira os dígitos ou digite o nome da loja."; }
     openIdentify();
   };
+  const applyIdentifyPosition=async(lat,lon,accuracy)=>{
+    identifyCoords={lat,lon};
+    const acc=accuracy?" · precisão ±"+Math.round(accuracy)+" m":"";
+    const known=(state.storeLocations||[]).map(l=>({...l,dist:distanceMeters(lat,lon,l.lat,l.lon)}))
+      .filter(l=>l.dist<=300).sort((a,b)=>a.dist-b.dist)[0];
+    if(known){ identifyName=known.store;
+      identifyMsg="📍 Loja conhecida a "+Math.round(known.dist)+" m"+acc+": confira e confirme."; openIdentify(); return; }
+    if(identifyLastFetch&&distanceMeters(lat,lon,identifyLastFetch.lat,identifyLastFetch.lon)<100&&Date.now()-identifyLastFetch.at<30000){
+      identifyMsg="🛰 Acompanhando sua localização em tempo real"+acc+". Ande até a loja que eu atualizo a sugestão.";
+      openIdentify(); return;
+    }
+    identifyLastFetch={lat,lon,at:Date.now()};
+    const suggestion=await reverseGeocodeStore(lat,lon);
+    if(suggestion){ identifyName=(state.stores||[]).find(st=>sameStore(st,suggestion))||suggestion;
+      identifyMsg="📍 Sugestão pela localização"+acc+": confira, edite se precisar e confirme."; }
+    else identifyMsg="📍 Localização obtida"+acc+", mas não identifiquei o nome. Digite a loja que eu guardo este local.";
+    openIdentify();
+  };
+  const stopIdentifyLive=()=>{
+    if(identifyWatchId!=null&&"geolocation" in navigator) navigator.geolocation.clearWatch(identifyWatchId);
+    identifyWatchId=null; identifyLive=false;
+  };
+  document.getElementById("identifyLive").onclick=()=>{
+    if(identifyLive){ stopIdentifyLive(); identifyMsg="Acompanhamento em tempo real parado."; openIdentify(); return; }
+    if(!("geolocation" in navigator)){ identifyMsg="Este aparelho/navegador não tem geolocalização."; openIdentify(); return; }
+    identifyGeoDenied=false; identifyMsg="Pedindo sua localização…"; openIdentify();
+    identifyWatchId=navigator.geolocation.watchPosition(pos=>{
+      identifyLive=true;
+      applyIdentifyPosition(pos.coords.latitude,pos.coords.longitude,pos.coords.accuracy);
+    },err=>{
+      stopIdentifyLive();
+      if(err.code===err.PERMISSION_DENIED){ identifyGeoDenied=true; identifyMsg=""; }
+      else identifyMsg="Não consegui acompanhar sua localização agora. Confira se a localização do aparelho está ligada.";
+      openIdentify();
+    },{enableHighAccuracy:true,timeout:20000,maximumAge:5000});
+  };
   document.getElementById("identifyGeo").onclick=()=>{
     if(!("geolocation" in navigator)){ identifyMsg="Este aparelho/navegador não tem geolocalização."; openIdentify(); return; }
-    identifyMsg="Pedindo sua localização…"; openIdentify();
+    identifyGeoDenied=false; identifyMsg="Pedindo sua localização…"; openIdentify();
     navigator.geolocation.getCurrentPosition(async pos=>{
-      const lat=pos.coords.latitude, lon=pos.coords.longitude;
-      identifyCoords={lat,lon};
-      const known=(state.storeLocations||[]).map(l=>({...l,dist:distanceMeters(lat,lon,l.lat,l.lon)}))
-        .filter(l=>l.dist<=300).sort((a,b)=>a.dist-b.dist)[0];
-      if(known){ identifyName=known.store;
-        identifyMsg="📍 Loja conhecida a "+Math.round(known.dist)+" m: confira e confirme."; openIdentify(); return; }
-      try{
-        const res=await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lon}&zoom=18&accept-language=pt-BR`);
-        const data=await res.json(); const addr=data.address||{};
-        const suggestion=(data.name||"").trim()||[addr.shop,addr.amenity].filter(Boolean).join(" ").trim()
-          ||[addr.road,addr.suburb||addr.neighbourhood].filter(Boolean).join(", ");
-        if(suggestion){ identifyName=(state.stores||[]).find(st=>sameStore(st,suggestion))||suggestion;
-          identifyMsg="📍 Sugestão pela localização: confira, edite se precisar e confirme."; }
-        else identifyMsg="📍 Localização obtida, mas não identifiquei o nome. Digite a loja que eu guardo este local.";
-      }catch{ identifyMsg="📍 Localização obtida. Digite o nome da loja que eu guardo este local."; }
-      openIdentify();
+      await applyIdentifyPosition(pos.coords.latitude,pos.coords.longitude,pos.coords.accuracy);
     },err=>{
-      identifyMsg=err.code===err.PERMISSION_DENIED
-        ?"Permissão de localização negada. Use o CNPJ, a nota fiscal ou digite o nome."
-        :"Não consegui obter sua localização agora.";
+      if(err.code===err.PERMISSION_DENIED){ identifyGeoDenied=true; identifyMsg=""; }
+      else identifyMsg="Não consegui obter sua localização agora. Confira se a localização do aparelho está ligada, ou use o CNPJ, a nota fiscal ou digite o nome.";
       openIdentify();
     },{enableHighAccuracy:true,timeout:15000,maximumAge:60000});
   };
@@ -1591,7 +1721,19 @@ function openSummary(){
       i.pricing==="weight"?(i.weightKg!=null&&i.pricePerKg!=null?` · ${decText(i.weightKg,3)} kg × ${money(i.pricePerKg)}/kg`:" · por peso")
       :(i.unitPrice!=null?` · ${i.qty} ${pkgPlural(effPkgType(i))} × ${money(i.unitPrice)}`:"")}${effPkgType(i)!=="unidade"||(i.unitsPerPackage||0)>0?" · "+packageDescription(i):""}${costPerUnit(i)!=null?` · custo unitário ${unitCost(costPerUnit(i))} por ${innerSingular(i)}`:""}</span>${expiryBadge(i.expiry)}</div>
     <div class="sub"><b>${hasPrice(i)?money(subtotal(i)):"—"}</b></div>`;
-  const line=x=>`<li><div class="row">${inner(x)}</div></li>`;
+  const line=({c,i})=>`<li><div class="row">${inner({c,i})}</div>
+    <div style="display:flex;flex-wrap:wrap;gap:8px;padding:0 16px 12px">
+      <button type="button" data-unmark data-cat="${c.id}" data-id="${i.id}"
+        aria-label="Desmarcar ${esc(i.name)}, tirar do carrinho"
+        style="background:var(--alt);border:0;border-radius:12px;padding:10px 16px;font-weight:800;min-height:44px">↩ Desmarcar (tirar do carrinho)</button>
+      ${summaryConfirmRemove===i.id
+        ?`<button type="button" data-remove-confirm data-cat="${c.id}" data-id="${i.id}"
+            aria-label="Confirmar excluir ${esc(i.name)} da lista"
+            style="background:var(--danger);color:#fff;border:0;border-radius:12px;padding:10px 16px;font-weight:800;min-height:44px">Confirmar: excluir “${esc(i.name)}”?</button>`
+        :`<button type="button" data-remove data-id="${i.id}"
+            aria-label="Excluir ${esc(i.name)} da lista"
+            style="background:none;border:0;border-radius:12px;padding:10px 16px;font-weight:800;color:var(--danger);min-height:44px">🗑 Excluir da lista</button>`}
+    </div></li>`;
   const missingLine=({c,i})=>`<li><button type="button" data-scan-missing data-cat="${c.id}" data-id="${i.id}"
     aria-label="Escanear ${esc(i.name)} para cadastrar e marcar pego"
     style="display:flex;align-items:center;gap:12px;width:100%;padding:8px 12px;text-align:left">${inner({c,i})}
@@ -1615,7 +1757,7 @@ function openSummary(){
       :`<p class="dim" style="font-size:14px">Informe quanto tem em caixa para a compra e acompanhe aqui quanto já pegou e quanto ainda resta do limite.</p>`}
       </div>
     </div>
-    ${picked.length?`<div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px"><h2 style="margin:8px 0">Já no carrinho (${picked.length})</h2>${goal!=null?`<span style="font-weight:700">Saldo disponível: <span style="color:${remaining<0?"var(--danger)":"var(--ok)"}">${remaining<0?"−"+money(-remaining):money(remaining)}</span> de ${money(goal)}</span>`:""}</div><ul>${picked.map(line).join("")}</ul>`
+    ${picked.length?`<div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px"><h2 style="margin:8px 0">Já no carrinho (${picked.length})</h2>${goal!=null?`<span style="font-weight:700">Saldo disponível: <span style="color:${remaining<0?"var(--danger)":"var(--ok)"}">${remaining<0?"−"+money(-remaining):money(remaining)}</span> de ${money(goal)}</span>`:""}</div><p class="dim" style="font-size:14px;margin:0 0 4px">Pegou errado ou desistiu? Desmarque ou exclua aqui mesmo — subtotal e meta atualizam na hora.</p><ul>${picked.map(line).join("")}</ul>`
       :`<p class="dim" style="background:var(--surface);border-radius:16px;padding:24px;text-align:center">Nada pego ainda. Marque os itens conforme colocar no carrinho.</p>`}
     <div style="background:var(--surface);border-radius:16px;padding:16px;margin-top:16px">
       <div style="display:flex;justify-content:space-between;align-items:center"><b>Subtotal (${picked.length} itens pegos)</b><b style="font-size:24px">${money(total)}</b></div>
@@ -1648,6 +1790,18 @@ function openSummary(){
   const goalInput=document.getElementById("summaryGoal");
   goalInput.addEventListener("input",()=>{ state.budgetGoal=parseDec(goalInput.value); save(); });
   goalInput.addEventListener("change",()=>{ render(); openSummary(); });
+  document.querySelectorAll("[data-unmark]").forEach(el=>el.onclick=()=>{
+    const i=findItem(el.dataset.cat,el.dataset.id); if(!i) return;
+    i.checked=false; summaryConfirmRemove=null; save(); render(); openSummary();
+  });
+  document.querySelectorAll("[data-remove]").forEach(el=>el.onclick=()=>{
+    summaryConfirmRemove=el.dataset.id; openSummary();
+  });
+  document.querySelectorAll("[data-remove-confirm]").forEach(el=>el.onclick=()=>{
+    const c=state.categories.find(x=>x.id===el.dataset.cat); if(!c) return;
+    c.items=c.items.filter(i=>i.id!==el.dataset.id);
+    summaryConfirmRemove=null; save(); render(); openSummary();
+  });
   document.querySelectorAll("[data-scan-missing]").forEach(el=>el.onclick=()=>{
     document.getElementById("summary").style.display="none";
     scanTarget={catId:el.dataset.cat,itemId:el.dataset.id};
@@ -1967,14 +2121,14 @@ function saveReceipt(parsed,source,accessKey){
     receiptFallback={accessKey,officialUrl:SEFAZ_CE_URL}; openReceipt(); return;
   }
   state.receiptCheck={checkedAt:Date.now(),source,accessKey:accessKey||foundKey||"",contingency:!!parsed.contingency||accessKeyContingency(accessKey||foundKey||""),store:parsed.store||"",total:parsed.total,items:parsed.items};
-  if((parsed.store||"").trim()){
+  if((parsed.store||"").trim()&&isPlausibleStoreName(parsed.store)){
     const storeName=parsed.store.trim();
     for(const c of state.categories) for(const i of c.items)
       if(i.checked&&!(i.store||"").trim()){ i.store=storeName; recordPrice(i,storeName); }
     state.currentStore=storeName;
-    if(!state.stores.some(x=>normalizeKeyText(x)===normalizeKeyText(storeName))) state.stores=[...state.stores,storeName].slice(-50);
+    if(isPlausibleStoreName(storeName)&&!state.stores.some(x=>normalizeKeyText(x)===normalizeKeyText(storeName))) state.stores=[...state.stores,storeName].slice(-50);
   }
-  if((parsed.store||"").trim()){
+  if((parsed.store||"").trim()&&isPlausibleStoreName(parsed.store)){
     for(const r of parsed.items){ if(r.unitPrice==null) continue;
       const pseudo=newItem(r.name); pseudo.unitPrice=r.unitPrice;
       pseudo.barcode=String(r.code||"").replace(/\D/g,"").length>=12?r.code:"";
