@@ -54,6 +54,14 @@
   #checkout{max-width:760px;margin:0 auto;padding:14px 16px;border-bottom:1px solid var(--border);display:none;max-height:42dvh;overflow-y:auto;overscroll-behavior:contain;background:var(--surface)}
   .modal{position:fixed;inset:0;z-index:50;overflow-y:auto;overscroll-behavior:contain;background:var(--bg);display:none}
   body.modal-open{overflow:hidden;overscroll-behavior:none}
+  html,body{overscroll-behavior-y:contain}
+  footer{transform:translateZ(0);will-change:transform}
+  .modal{transform:translateZ(0);-webkit-overflow-scrolling:touch;scrollbar-gutter:stable}
+  .modal .inner{padding-top:0}
+  .modal .inner>div:first-child{position:sticky;top:0;z-index:5;background:var(--bg);padding:14px 0 8px}
+  .modal.scanwrap .inner>div:first-child{background:#000}
+  #toast{position:fixed;left:16px;right:16px;bottom:calc(env(safe-area-inset-bottom) + 196px);z-index:80;display:none;background:#14231a;color:#fff;border-radius:16px;padding:12px 16px;box-shadow:0 12px 32px rgba(0,0,0,.3);align-items:center;gap:12px;font-weight:700}
+  @media (prefers-color-scheme:dark){#toast{background:#ecf4ee;color:#14231a}}
   .modal .inner{max-width:560px;margin:0 auto;padding:16px 16px 40px}
   .card{background:var(--surface);border-radius:16px;padding:16px;display:flex;gap:16px;align-items:center}
   .card img{width:96px;height:96px;object-fit:contain;border-radius:12px}
@@ -65,14 +73,13 @@
 <main id="app"></main>
 
 <footer>
-  <div id="checkout"></div>
   <div class="foot">
     <div class="total"><span class="dim" id="footLabel"></span><b id="footTotal"></b><span id="footGoal" style="font-size:14px;font-weight:600"></span></div>
     <button class="btn" id="checkoutBtn" type="button" aria-label="Caixa e meta"><span class="ic" aria-hidden="true">🛒</span><span class="lb">Caixa</span></button>
     <button class="btn" id="summaryBtn" type="button"><span class="ic" aria-hidden="true">☰</span><span class="lb">Resumo</span></button>
     <button class="btn" id="receiptBtn" type="button" aria-label="Confere nota fiscal" style="font-weight:800"><span class="ic" aria-hidden="true">🧾</span><span class="lb">Confere</span></button>
     <button class="btn" id="compareBtn" type="button" aria-label="Comparar custo unitário"><span class="ic" aria-hidden="true">⚖️</span><span class="lb">Comparar</span></button>
-    <button class="btn primary" id="scanBtn" type="button"><span class="ic" aria-hidden="true">▦</span><span class="lb">Escanear</span></button>
+    <button class="btn" id="manageBtn" type="button" aria-label="Gerência e planejamento"><span class="ic" aria-hidden="true">🗂️</span><span class="lb">Gerência</span></button>
   </div>
 </footer>
 
@@ -105,6 +112,9 @@
 <div class="modal" id="receipt"><div class="inner" id="receiptInner"></div></div>
 <div class="modal" id="identify"><div class="inner" id="identifyInner"></div></div>
 <div class="modal" id="purchases"><div class="inner" id="purchasesInner"></div></div>
+<div class="modal" id="manage"><div class="inner" id="manageInner"></div></div>
+<div class="modal" id="checkoutModal"><div class="inner" id="checkoutInner"></div></div>
+<div id="toast" role="status"></div>
 
 <script src="https://cdn.jsdelivr.net/npm/@zxing/library@0.21.3/umd/index.min.js"></script>
 <script>
@@ -218,7 +228,7 @@ if(state.discardedReceiptNotice===undefined) state.discardedReceiptNotice=false;
     }
   }
 })();
-let onlyMissing=false, onlySaved=false, expandedId=null, editingId=null, checkoutOpen=false, confirmDelete=null, scanTarget=null;
+let onlyMissing=false, onlySaved=false, expandedId=null, editingId=null, checkoutOpen=false, manageOpen=false, confirmDelete=null, scanTarget=null, restoreConfirm=false;
 // Categorias recolhidas ao tocar no nome (preferencia do aparelho).
 let collapsedCats=new Set();
 try{ collapsedCats=new Set(JSON.parse(localStorage.getItem("lista-compras-collapsed-cats")||"[]")); }catch{}
@@ -336,11 +346,11 @@ async function applyGeoPosition(lat,lon,accuracy){
   if(known){
     state.currentStore=known.store;
     geoMsg=`📍 Você está em “${known.store}” (loja conhecida, a ${Math.round(known.dist)} m do ponto guardado${acc}).`;
-    save(); render(); return;
+    save(); renderSoon(); return;
   }
   if(geoLastFetch&&distanceMeters(lat,lon,geoLastFetch.lat,geoLastFetch.lon)<100&&Date.now()-geoLastFetch.at<30000){
     geoMsg="🛰 Acompanhando sua localização em tempo real"+acc+". Conforme você anda, a loja atualiza.";
-    render(); return;
+    renderSoon(); return;
   }
   geoLastFetch={lat,lon,at:Date.now()};
   const suggestion=await reverseGeocodeStore(lat,lon);
@@ -351,7 +361,7 @@ async function applyGeoPosition(lat,lon,accuracy){
   }else{
     geoMsg="📍 Localização obtida"+acc+", mas não identifiquei o nome da loja aqui. Digite o nome que eu guardo este local para reconhecer da próxima vez.";
   }
-  save(); render();
+  save(); renderSoon();
 }
 function stopLiveGeo(){
   if(geoWatchId!=null&&"geolocation" in navigator) navigator.geolocation.clearWatch(geoWatchId);
@@ -385,7 +395,53 @@ function locateStore(){
   },{enableHighAccuracy:true,timeout:15000,maximumAge:60000});
 }
 
-function save(){ try{ localStorage.setItem(KEY,JSON.stringify(state)); }catch{} }
+function itemCount(st){ return (st.categories||[]).reduce((a,c)=>a+(c.items||[]).length,0); }
+function save(){ try{
+  const prev=localStorage.getItem(KEY);
+  if(prev){ const parsed=JSON.parse(prev);
+    if(itemCount(parsed)>itemCount(state)) localStorage.setItem(KEY+"-backup",prev); }
+  localStorage.setItem(KEY,JSON.stringify(state)); }catch{} }
+function backupState(){ try{ const raw=localStorage.getItem(KEY+"-backup");
+  return raw?JSON.parse(raw):null; }catch{ return null; } }
+// Itens da lista inicial: restaurar os que faltam (ex.: categoria 0/0)
+// sem duplicar os que ja existem. Nada e restaurado sem o usuario tocar.
+const SEED_ITEMS=[["Higiene e limpeza",["Papel higiênico","Papel toalha","Sabão para lavar roupa","Detergente","Água sanitária"]],
+["Descartáveis",["Prato descartável"]],
+["Mercearia",["Arroz","Farinha","Macarrão","Batata palha","Lata de milho","Azeitona","Creme de cebola"]],
+["Molhos e temperos",["Barbecue","Ketchup","Molho de tomate","Maionese"]],
+["Hortifruti",["Frutas","Verduras"]],["Frios e carnes",["Ovos","Queijo","Carne"]],
+["Padaria",["Pão de hambúrguer"]],["Bebidas",["Refrigerante"]]];
+const seedKey=v=>String(v||"").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"").trim();
+function missingSeedItems(catName){
+  const out=[];
+  for(const [cat,items] of SEED_ITEMS){
+    if(catName&&seedKey(cat)!==seedKey(catName)) continue;
+    const existing=state.categories.find(c=>seedKey(c.name)===seedKey(cat));
+    for(const name of items)
+      if(!existing||!existing.items.some(i=>seedKey(i.name)===seedKey(name))) out.push([cat,name]);
+  }
+  return out;
+}
+function restoreSeedItems(catName){
+  const missing=missingSeedItems(catName);
+  for(const [seedCat,name] of missing){
+    let cat=state.categories.find(c=>seedKey(c.name)===seedKey(seedCat));
+    if(!cat){ cat={id:uid(),name:seedCat,items:[]}; state.categories.push(cat); }
+    cat.items.push(newItem(name,["Frutas","Verduras","Carne"].includes(name)?"weight":"unit"));
+  }
+  return missing.length;
+}
+// Excluir tem desfazer: toque errado nao apaga a lista de vez.
+let undoTimer=null;
+function showUndoToast(msg,restore){
+  const toast=document.getElementById("toast"); if(!toast) return;
+  toast.innerHTML=`<span style="flex:1">${esc(msg)}</span>
+    <button type="button" id="toastUndo" style="background:var(--accent);color:var(--on-accent);border-radius:12px;padding:10px 16px;font-weight:800;min-height:44px">Desfazer</button>`;
+  toast.style.display="flex";
+  clearTimeout(undoTimer);
+  undoTimer=setTimeout(()=>{ toast.style.display="none"; },9000);
+  document.getElementById("toastUndo").onclick=()=>{ toast.style.display="none"; restore(); };
+}
 function findItem(catId,itemId){ const c=state.categories.find(c=>c.id===catId); return c?c.items.find(i=>i.id===itemId):null; }
 function expiryNote(expiry){ if(!expiry) return null; const [y,m,d]=expiry.split("-").map(Number);
   const date=new Date(y,m-1,d); if(isNaN(date)) return null; const today=new Date(); today.setHours(0,0,0,0);
@@ -467,24 +523,108 @@ function bestDeals(){
 // categoria) antes do clique completar: o primeiro toque era engolido e
 // parecia que minimizar nao funcionava. O valor ja foi salvo no estado;
 // so o redesenho espera o toque terminar.
-let renderTimer=null;
+let renderTimer=null, lastScrollAt=0;
+document.addEventListener("scroll",()=>{ lastScrollAt=Date.now(); },{passive:true,capture:true});
 function renderSoon(){
   clearTimeout(renderTimer);
   renderTimer=setTimeout(()=>{
     const a=document.activeElement;
     if(a&&/INPUT|SELECT|TEXTAREA/.test(a.tagName)) return; // outro campo: o change dele reagenda
+    if(Date.now()-lastScrollAt<300){ renderSoon(); return; } // espera a rolagem parar: sem fantasma
     render();
   },450);
 }
 function render(){
   clearTimeout(renderTimer); renderTimer=null;
+  const keepScrollY=window.scrollY;
   const t=totals(), pct=t.total?Math.round(t.picked/t.total*100):0;
-  let h=`<section><div style="display:flex;justify-content:space-between;align-items:end">
-    <div><div class="big">${t.picked} de ${t.total} itens</div>
-    <div class="dim">${t.total-t.picked===0?"Tudo pego. Boa compra!":`Faltam ${t.total-t.picked} · estimativa da lista ${money(t.estimated)}`}</div></div>
-    <div style="font-size:24px;font-weight:700;color:var(--accent)">${pct}%</div></div>
+  let h=`<section><div style="display:flex;justify-content:space-between;align-items:baseline;gap:12px">
+    <b style="font-size:20px">${t.picked} de ${t.total} pegos</b>
+    <span class="dim" style="font-size:14px">${t.total-t.picked===0?"Tudo pego. Boa compra!":`Faltam ${t.total-t.picked}`}</span></div>
     <div class="bar"><div style="width:${pct}%"></div></div>
-    <button class="btn primary" data-act="scanTop" type="button" style="width:100%;min-height:64px;font-size:20px;margin:12px 0">▦ Escanear produto</button>
+    <button class="btn primary" data-act="scanTop" type="button" style="width:100%;min-height:64px;font-size:20px;margin:8px 0 4px">▦ Escanear produto</button>
+</section>`;
+
+  for(const cat of state.categories){
+    const pickedInCat=cat.items.filter(i=>i.checked).length;
+    const visible=cat.items.filter(i=>(!onlyMissing||!i.checked)&&(!onlySaved||i.saved)).slice().sort((a,b)=>a.checked-b.checked);
+    const collapsed=collapsedCats.has(cat.id);
+    h+=`<section><h2><button data-act="toggleCat" data-cat="${cat.id}" type="button" aria-expanded="${!collapsed}"
+      aria-label="${collapsed?"Expandir":"Recolher"} categoria ${esc(cat.name)}"
+      style="background:none;border:0;padding:4px 0;font:inherit;color:inherit;display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;text-align:left;min-height:44px">
+      <span aria-hidden="true" style="color:var(--dim);display:inline-block;${collapsed?"transform:rotate(-90deg)":""}">▾</span>
+      <span style="white-space:nowrap">${esc(cat.name)}</span><span class="count">${pickedInCat}/${cat.items.length}</span>
+      <span style="font-size:12px;font-weight:800;border-radius:99px;padding:3px 10px;white-space:nowrap;background:${collapsed?"var(--accent)":"var(--alt)"};color:${collapsed?"var(--on-accent)":"var(--dim)"}">${collapsed?"▸ Expandir":"▾ Recolher"}</span>
+      ${collapsed?`<span style="flex-basis:100%;font-size:13px;font-weight:600;color:var(--dim)">recolhida · toque para expandir</span>`:""}
+      </button><span class="spacer"></span>
+      <button class="iconbtn" data-act="renameCat" data-cat="${cat.id}" type="button" aria-label="Renomear ${esc(cat.name)}">✎</button>
+      ${confirmDelete===cat.id
+        ? `<button class="dangerbg" data-act="deleteCat" data-cat="${cat.id}" type="button">Remover categoria?</button>`
+        : `<button class="iconbtn" data-act="askDelete" data-id="${cat.id}" type="button" aria-label="Remover ${esc(cat.name)}">🗑</button>`}
+      </h2>${collapsed?"":"<ul>"}`;
+    if(collapsed){ h+=`</section>`; continue; }
+    if(!visible.length) h+=`<li style="padding:16px" class="dim">${onlySaved?"Nenhum produto salvo nesta categoria. Toque em “Salvar produto” dentro do produto.":onlyMissing&&cat.items.length?"Tudo pego nesta categoria.":cat.items.length?"Nenhum item aqui ainda.":`Categoria vazia (0/0).${missingSeedItems(cat.name).length?` <button class="pill" data-act="restoreSeedCat" data-v="${esc(cat.name)}" type="button" style="background:var(--accent);color:var(--on-accent);font-weight:800">Restaurar itens iniciais (${missingSeedItems(cat.name).length})</button>`:" Adicione um item abaixo."}`}</li>`;
+    for(const item of visible){
+      const exp=expiryNote(item.expiry);
+      const compactMeta=[item.store?"🏪 "+item.store:"",
+        item.pricing==="weight"?(item.weightKg!=null?decText(item.weightKg,3)+" kg":"por peso"):(item.qty>1?item.qty+" "+pkgPlural(effPkgType(item)):""),
+        exp&&exp.warn?exp.text:""].filter(Boolean).join(" · ");
+      h+=`<li class="${item.checked?"done":""}"><div class="row">
+        <button class="check ${item.checked?"on":""}" data-act="toggle" data-cat="${cat.id}" data-id="${item.id}" type="button"
+          role="checkbox" aria-checked="${item.checked}" aria-label="${item.checked?"Desmarcar":"Marcar como pego"} ${esc(item.name)}">✓</button>
+        ${item.imageUrl?`<img class="thumb" src="${esc(item.imageUrl)}" alt="" loading="lazy">`:""}
+        <button class="grow" data-act="expand" data-cat="${cat.id}" data-id="${item.id}" type="button"
+          aria-expanded="${expandedId===item.id}" aria-label="${expandedId===item.id?"Recolher":"Ver informações de"} ${esc(item.name)}">
+          <span class="name">${item.saved?"🔖 ":""}${esc(item.name)}</span>
+          <span class="meta">${esc(compactMeta||"Toque para ver informações")}</span>
+        </button>
+        <div class="sub"><b style="${item.checked?"":"color:var(--dim)"}">${hasPrice(item)?money(subtotal(item)):"—"}</b>
+          <span>${item.checked?"no carrinho":"subtotal"}</span></div>
+        <span aria-hidden="true" style="color:var(--dim);${expandedId===item.id?"transform:rotate(180deg)":""}">▾</span>
+      </div>${expandedId===item.id?infoHtml(cat,item):""}${editingId===item.id?editorHtml(cat,item):""}</li>`;
+    }
+    h+=`</ul><form class="addrow" data-add="${cat.id}">
+      <input name="name" placeholder="Adicionar em ${esc(cat.name)}…" aria-label="Novo item em ${esc(cat.name)}">
+      <button type="submit" aria-label="Adicionar item em ${esc(cat.name)}">＋</button></form></section>`;
+  }
+
+  document.getElementById("app").innerHTML=h;
+
+  document.getElementById("footLabel").textContent=`Subtotal · ${t.picked} de ${t.total} pegos`;
+  document.getElementById("footTotal").textContent=money(t.pickedSum);
+  const subAlert=budgetAlert(state.budgetGoal,t.pickedSum,"subtotal");
+  const caixaAlert=!checkoutOpen?budgetAlert(state.budgetGoal,state.checkoutValue,"caixa"):null;
+  document.getElementById("footGoal").innerHTML=(state.budgetGoal!=null
+    ?(subAlert?`<span style="font-weight:800;color:${subAlert.kind==="over"?"var(--danger)":"var(--warn)"}">${esc(subAlert.text)}</span>`
+      :`Meta ${money(state.budgetGoal)} · <span style="color:var(--accent)">resta ${money(state.budgetGoal-t.pickedSum)}</span>`):"")
+    +(caixaAlert?`<br><span role="alert" style="font-weight:800;color:${caixaAlert.kind==="over"?"var(--danger)":"var(--warn)"}">${esc(caixaAlert.text)}</span>`:"");
+  const checkoutBtn=document.getElementById("checkoutBtn");
+  checkoutBtn.classList.toggle("on",checkoutOpen);
+  checkoutBtn.setAttribute("aria-expanded",checkoutOpen?"true":"false");
+  // Telas abertas (Caixa/Gerencia) atualizam sem perder rolagem nem foco.
+  const focusEl=document.activeElement;
+  const focusInModal=focusEl&&/INPUT|SELECT|TEXTAREA/.test(focusEl.tagName)
+    &&focusEl.closest&&focusEl.closest(".modal");
+  if(checkoutOpen&&!focusInModal) buildCheckout(true);
+  if(manageOpen&&!focusInModal) buildManage(true);
+  bind();
+  if(Math.abs(window.scrollY-keepScrollY)>1) window.scrollTo(0,keepScrollY);
+}
+
+// Menu Gerencia/Planejamento: meta, loja, ferramentas, precos, compartilhar,
+// filtros, nova categoria e restauracao — fora da pagina principal.
+function buildManage(preserveScroll){
+  const modal=document.getElementById("manage");
+  const keepTop=preserveScroll?modal.scrollTop:0;
+  const t=totals();
+  const missing=missingSeedItems();
+  const backup=backupState();
+  const backupCount=backup?itemCount(backup):0;
+  document.getElementById("manageInner").innerHTML=`
+    <div style="display:flex;justify-content:space-between;align-items:center">
+      <h2 style="margin:8px 0">Gerência e planejamento</h2>
+      <button class="iconbtn" id="manageClose" type="button" aria-label="Fechar gerência" style="background:var(--alt)">✕</button></div>
+    <p class="dim" style="font-size:14px;margin:0 0 12px">Meta da família, loja, ferramentas e ajustes da lista. A página principal fica só com Escanear e os produtos.</p>
     <div class="panel">
       <h2 style="margin:0">Planejamento da compra</h2>
       <p class="dim" style="font-size:14px;margin:4px 0">Defina quanto a família pode gastar; eu vou abatendo a cada item pego.</p>
@@ -553,78 +693,41 @@ function render(){
       <button class="pill ${onlyMissing?"on":""}" data-act="onlyMissing" type="button" aria-pressed="${onlyMissing}">Só o que falta</button>
       <button class="pill ${onlySaved?"on":""}" data-act="onlySaved" type="button" aria-pressed="${onlySaved}">🔖 Produtos salvos</button>
       <button class="pill" data-act="uncheckAll" type="button">Desmarcar todos (nova compra)</button>
-    </div></section>`;
+    </div>
+    <div class="panel" style="margin-top:14px">
+      <h2 style="margin:0">Lista e categorias</h2>
+      <form class="addrow" id="newCat" style="margin-top:12px">
+        <input name="name" placeholder="Nova categoria…" aria-label="Nome da nova categoria">
+        <button type="submit">Criar categoria</button></form>
+      ${missing.length?`<p style="font-size:14px;margin:14px 0 6px">Faltam <b>${missing.length}</b> itens da lista inicial (ex.: categoria vazia 0/0). Restaurar traz de volta sem duplicar os que já existem.</p>
+      <button class="btn primary" data-act="restoreSeed" type="button" style="width:100%">Restaurar itens iniciais que faltam (${missing.length})</button>`
+      :`<p class="dim" style="font-size:14px;margin:14px 0 0">Todos os itens da lista inicial estão na sua lista.</p>`}
+      ${backup&&backupCount>itemCount(state)?`<p style="font-size:14px;margin:14px 0 6px">Cópia de segurança guardada com <b>${backupCount} itens</b> (sua lista atual tem ${itemCount(state)}).</p>
+      <button class="btn" data-act="restoreBackup" type="button" style="width:100%;background:${restoreConfirm?"var(--danger)":"var(--alt)"};color:${restoreConfirm?"#fff":"inherit"}">${restoreConfirm?"Confirmar: voltar para a cópia de segurança?":"Restaurar cópia de segurança da lista"}</button>`:""}
+    </div>`;
+  document.getElementById("manageClose").onclick=()=>{ manageOpen=false; modal.style.display="none"; render(); };
+  if(preserveScroll) modal.scrollTop=keepTop;
+  bind();
+}
+function openManage(){ closeAllModals(); manageOpen=true;
+  document.getElementById("manage").style.display="block"; buildManage(false);
+  document.getElementById("manage").scrollTop=0; }
 
-  for(const cat of state.categories){
-    const pickedInCat=cat.items.filter(i=>i.checked).length;
-    const visible=cat.items.filter(i=>(!onlyMissing||!i.checked)&&(!onlySaved||i.saved)).slice().sort((a,b)=>a.checked-b.checked);
-    const collapsed=collapsedCats.has(cat.id);
-    h+=`<section><h2><button data-act="toggleCat" data-cat="${cat.id}" type="button" aria-expanded="${!collapsed}"
-      aria-label="${collapsed?"Expandir":"Recolher"} categoria ${esc(cat.name)}"
-      style="background:none;border:0;padding:4px 0;font:inherit;color:inherit;display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;text-align:left;min-height:44px">
-      <span aria-hidden="true" style="color:var(--dim);display:inline-block;${collapsed?"transform:rotate(-90deg)":""}">▾</span>
-      <span style="white-space:nowrap">${esc(cat.name)}</span><span class="count">${pickedInCat}/${cat.items.length}</span>
-      <span style="font-size:12px;font-weight:800;border-radius:99px;padding:3px 10px;white-space:nowrap;background:${collapsed?"var(--accent)":"var(--alt)"};color:${collapsed?"var(--on-accent)":"var(--dim)"}">${collapsed?"▸ Expandir":"▾ Recolher"}</span>
-      ${collapsed?`<span style="flex-basis:100%;font-size:13px;font-weight:600;color:var(--dim)">recolhida · toque para expandir</span>`:""}
-      </button><span class="spacer"></span>
-      <button class="iconbtn" data-act="renameCat" data-cat="${cat.id}" type="button" aria-label="Renomear ${esc(cat.name)}">✎</button>
-      ${confirmDelete===cat.id
-        ? `<button class="dangerbg" data-act="deleteCat" data-cat="${cat.id}" type="button">Remover categoria?</button>`
-        : `<button class="iconbtn" data-act="askDelete" data-id="${cat.id}" type="button" aria-label="Remover ${esc(cat.name)}">🗑</button>`}
-      </h2>${collapsed?"":"<ul>"}`;
-    if(collapsed){ h+=`</section>`; continue; }
-    if(!visible.length) h+=`<li style="padding:16px" class="dim">${onlySaved?"Nenhum produto salvo nesta categoria. Toque em “Salvar produto” dentro do produto.":onlyMissing?"Tudo pego nesta categoria.":"Nenhum item aqui ainda."}</li>`;
-    for(const item of visible){
-      const exp=expiryNote(item.expiry);
-      const compactMeta=[item.store?"🏪 "+item.store:"",
-        item.pricing==="weight"?(item.weightKg!=null?decText(item.weightKg,3)+" kg":"por peso"):(item.qty>1?item.qty+" "+pkgPlural(effPkgType(item)):""),
-        exp&&exp.warn?exp.text:""].filter(Boolean).join(" · ");
-      h+=`<li class="${item.checked?"done":""}"><div class="row">
-        <button class="check ${item.checked?"on":""}" data-act="toggle" data-cat="${cat.id}" data-id="${item.id}" type="button"
-          role="checkbox" aria-checked="${item.checked}" aria-label="${item.checked?"Desmarcar":"Marcar como pego"} ${esc(item.name)}">✓</button>
-        ${item.imageUrl?`<img class="thumb" src="${esc(item.imageUrl)}" alt="" loading="lazy">`:""}
-        <button class="grow" data-act="expand" data-cat="${cat.id}" data-id="${item.id}" type="button"
-          aria-expanded="${expandedId===item.id}" aria-label="${expandedId===item.id?"Recolher":"Ver informações de"} ${esc(item.name)}">
-          <span class="name">${item.saved?"🔖 ":""}${esc(item.name)}</span>
-          <span class="meta">${esc(compactMeta||"Toque para ver informações")}</span>
-        </button>
-        <div class="sub"><b style="${item.checked?"":"color:var(--dim)"}">${hasPrice(item)?money(subtotal(item)):"—"}</b>
-          <span>${item.checked?"no carrinho":"subtotal"}</span></div>
-        <span aria-hidden="true" style="color:var(--dim);${expandedId===item.id?"transform:rotate(180deg)":""}">▾</span>
-      </div>${expandedId===item.id?infoHtml(cat,item):""}${editingId===item.id?editorHtml(cat,item):""}</li>`;
-    }
-    h+=`</ul><form class="addrow" data-add="${cat.id}">
-      <input name="name" placeholder="Adicionar em ${esc(cat.name)}…" aria-label="Novo item em ${esc(cat.name)}">
-      <button type="submit" aria-label="Adicionar item em ${esc(cat.name)}">＋</button></form></section>`;
-  }
-  h+=`<form class="addrow" id="newCat" style="margin-top:32px">
-    <input name="name" placeholder="Nova categoria…" aria-label="Nome da nova categoria">
-    <button type="submit">Criar categoria</button></form>`;
-  document.getElementById("app").innerHTML=h;
-
-  document.getElementById("footLabel").textContent=`Subtotal · ${t.picked} de ${t.total} pegos`;
-  document.getElementById("footTotal").textContent=money(t.pickedSum);
-  const subAlert=budgetAlert(state.budgetGoal,t.pickedSum,"subtotal");
-  const caixaAlert=!checkoutOpen?budgetAlert(state.budgetGoal,state.checkoutValue,"caixa"):null;
-  document.getElementById("footGoal").innerHTML=(state.budgetGoal!=null
-    ?(subAlert?`<span style="font-weight:800;color:${subAlert.kind==="over"?"var(--danger)":"var(--warn)"}">${esc(subAlert.text)}</span>`
-      :`Meta ${money(state.budgetGoal)} · <span style="color:var(--accent)">resta ${money(state.budgetGoal-t.pickedSum)}</span>`):"")
-    +(caixaAlert?`<br><span role="alert" style="font-weight:800;color:${caixaAlert.kind==="over"?"var(--danger)":"var(--warn)"}">${esc(caixaAlert.text)}</span>`:"");
-  const checkoutBtn=document.getElementById("checkoutBtn");
-  checkoutBtn.classList.toggle("on",checkoutOpen);
-  checkoutBtn.setAttribute("aria-expanded",checkoutOpen?"true":"false");
-  const co=document.getElementById("checkout");
-  // Caixa e meta: fechado/minimizado por padrão; só abre ao tocar em
-  // Caixa e Minimizar fecha de verdade, sem painel sobre a tela.
-  co.style.display=checkoutOpen?"block":"none";
-  if(!checkoutOpen) co.innerHTML="";
-  if(checkoutOpen){
-    const diff=state.checkoutValue!=null?state.checkoutValue-t.pickedSum:null;
-    co.innerHTML=`<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px">
-      <b>Caixa e meta</b>
+// Menu Caixa: tela propria, Minimizar/✕ fecha sem sobrepor a lista.
+function buildCheckout(preserveScroll){
+  const modal=document.getElementById("checkoutModal");
+  const keepTop=preserveScroll?modal.scrollTop:0;
+  const t=totals();
+  const diff=state.checkoutValue!=null?state.checkoutValue-t.pickedSum:null;
+  document.getElementById("checkoutInner").innerHTML=`
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+      <h2 style="margin:8px 0">Caixa e meta</h2>
+      <span style="display:flex;gap:8px">
       <button type="button" id="checkoutMinimize" aria-label="Minimizar painel do caixa"
         style="background:var(--alt);border-radius:12px;padding:10px 14px;font-weight:800;min-height:44px">▾ Minimizar</button>
-    </div><div class="grid">
+      <button class="iconbtn" id="checkoutClose" type="button" aria-label="Fechar caixa" style="background:var(--alt)">✕</button></span></div>
+    <p class="dim" style="font-size:14px;margin:0 0 12px">Subtotal dos itens pegos: <b>${money(t.pickedSum)}</b> · ${t.picked} de ${t.total} pegos.</p>
+    <div class="panel"><div class="grid">
       <label><span>Meta de compra (valor em caixa)</span>
         <input id="budgetGoal" inputmode="decimal" placeholder="Ex.: 500,00" value="${decText(state.budgetGoal)}" aria-label="Meta de compra (valor em caixa)"></label>
       <label><span>Valor cobrado no caixa</span>
@@ -639,19 +742,22 @@ function render(){
       <p class="dim" style="font-size:14px">Comparando com o subtotal dos itens pegos: ${money(t.pickedSum)}.</p>
       ${state.budgetGoal!=null&&state.budgetGoal-t.pickedSum>0.005?`<p style="font-weight:700">Meta ${money(state.budgetGoal)} · já pegou ${money(t.pickedSum)} · ainda resta ${money(state.budgetGoal-t.pickedSum)} do limite</p>`:""}
       ${budgetAlertHtml(state.budgetGoal,t.pickedSum,"subtotal")}${budgetAlertHtml(state.budgetGoal,state.checkoutValue,"caixa")}
-      ${state.budgetGoal!=null&&state.checkoutValue!=null&&state.budgetGoal-state.checkoutValue>0.005?`<p style="font-weight:700">Pelo valor cobrado no caixa (${money(state.checkoutValue)}), ainda resta ${money(state.budgetGoal-state.checkoutValue)} da meta de ${money(state.budgetGoal)}.</p>`:""}`;
-    const goalInput=document.getElementById("budgetGoal");
-    goalInput.addEventListener("input",()=>{ state.budgetGoal=parseDec(goalInput.value); save(); });
-    goalInput.addEventListener("change",renderSoon);
-    const input=document.getElementById("checkoutValue");
-    input.addEventListener("input",()=>{ state.checkoutValue=parseDec(input.value); save();
-      document.getElementById("footTotal").textContent=money(totals().pickedSum); });
-    input.addEventListener("change",renderSoon);
-    const minBtn=document.getElementById("checkoutMinimize");
-    if(minBtn) minBtn.onclick=()=>{ checkoutOpen=false; render(); };
-  }
-  bind();
+      ${state.budgetGoal!=null&&state.checkoutValue!=null&&state.budgetGoal-state.checkoutValue>0.005?`<p style="font-weight:700">Pelo valor cobrado no caixa (${money(state.checkoutValue)}), ainda resta ${money(state.budgetGoal-state.checkoutValue)} da meta de ${money(state.budgetGoal)}.</p>`:""}</div>`;
+  const close=()=>{ checkoutOpen=false; modal.style.display="none"; render(); };
+  document.getElementById("checkoutMinimize").onclick=close;
+  document.getElementById("checkoutClose").onclick=close;
+  const goalInput=document.getElementById("budgetGoal");
+  goalInput.addEventListener("input",()=>{ state.budgetGoal=parseDec(goalInput.value); save(); });
+  goalInput.addEventListener("change",renderSoon);
+  const input=document.getElementById("checkoutValue");
+  input.addEventListener("input",()=>{ state.checkoutValue=parseDec(input.value); save();
+    document.getElementById("footTotal").textContent=money(totals().pickedSum); });
+  input.addEventListener("change",renderSoon);
+  if(preserveScroll) modal.scrollTop=keepTop;
 }
+function openCheckout(){ closeAllModals(); checkoutOpen=true;
+  document.getElementById("checkoutModal").style.display="block"; buildCheckout(false);
+  document.getElementById("checkoutModal").scrollTop=0; render(); }
 
 function infoHtml(cat,item){
   const exp=expiryNote(item.expiry);
@@ -771,22 +877,22 @@ function editorHtml(cat,item){
 function bind(){
   document.querySelectorAll("[data-act]").forEach(el=>el.onclick=()=>{
     const {act,cat,id,v,d}=el.dataset;
-    if(act==="scanTop"){ scanTarget=null; openScanner(); return; }
-    else if(act==="compare"){ openCompare(); return; }
-    else if(act==="receipt"){ openReceipt(); return; }
+    if(act==="scanTop"){ closeAllModals(); scanTarget=null; render(); openScanner(); return; }
+    else if(act==="compare"){ closeAllModals(); render(); openCompare(); return; }
+    else if(act==="receipt"){ closeAllModals(); render(); openReceipt(); return; }
     else if(act==="toggleCat"){ if(collapsedCats.has(cat)) collapsedCats.delete(cat); else collapsedCats.add(cat);
       try{ localStorage.setItem("lista-compras-collapsed-cats",JSON.stringify([...collapsedCats])); }catch{} }
     else if(act==="onlyMissing") onlyMissing=!onlyMissing;
     else if(act==="onlySaved") onlySaved=!onlySaved;
-    else if(act==="purchases"){ openPurchases(); return; }
+    else if(act==="purchases"){ closeAllModals(); render(); openPurchases(); return; }
     else if(act==="saveProduct"){ const i=findItem(cat,id); if(i) i.saved=!i.saved; }
     else if(act==="saveEditor"){ const i=findItem(cat,id); if(i) i.saved=true; editingId=null; }
     else if(act==="uncheckAll"){ for(const c of state.categories) for(const i of c.items) i.checked=false; state.checkoutValue=null; }
     else if(act==="toggle"){ const i=findItem(cat,id); if(i) toggleItem(i); }
     else if(act==="expand") expandedId=expandedId===id?null:id;
     else if(act==="editToggle"){ editingId=editingId===id?null:id; expandedId=id; }
-    else if(act==="prices"){ openPrices(); return; }
-    else if(act==="summary"){ openSummary(); return; }
+    else if(act==="prices"){ closeAllModals(); render(); openPrices(); return; }
+    else if(act==="summary"){ closeAllModals(); render(); openSummary(); return; }
     else if(act==="storeChip") state.currentStore=v||"";
     else if(act==="recordPrice"){ const i=findItem(cat,id); if(i){ if(state.currentStore.trim()) i.store=state.currentStore.trim(); recordPrice(i); } }
     else if(act==="detail"){ openDetail(cat,id); return; }
@@ -794,8 +900,27 @@ function bind(){
     else if(act==="qty"){ const i=findItem(cat,id); if(i) i.qty=Math.max(1,i.qty+Number(d)); }
     else if(act==="askDelete") confirmDelete=id;
     else if(act==="askDeleteItem"){ confirmDelete=id; expandedId=id; }
-    else if(act==="deleteItem"){ const c=state.categories.find(c=>c.id===cat); if(c) c.items=c.items.filter(i=>i.id!==id); confirmDelete=null; expandedId=null; editingId=null; }
-    else if(act==="deleteCat"){ state.categories=state.categories.filter(c=>c.id!==cat); confirmDelete=null; }
+    else if(act==="restoreSeed"){ restoreSeedItems(); }
+    else if(act==="restoreSeedCat"){ restoreSeedItems(v); }
+    else if(act==="restoreBackup"){ const backup=backupState();
+      if(backup&&!restoreConfirm){ restoreConfirm=true; }
+      else if(backup){ const current=JSON.stringify(state); state=backup;
+        try{ localStorage.setItem(KEY+"-backup",current); }catch{} restoreConfirm=false; } }
+    else if(act==="deleteItem"){ const c=state.categories.find(c=>c.id===cat);
+      if(c){ const idx=c.items.findIndex(i=>i.id===id); const removed=idx>=0?c.items[idx]:null;
+        c.items=c.items.filter(i=>i.id!==id);
+        if(removed) showUndoToast(`“${removed.name}” excluído.`,()=>{
+          const cc=state.categories.find(x=>x.id===cat);
+          if(cc&&!cc.items.some(i=>i.id===removed.id)) cc.items.splice(Math.min(idx,cc.items.length),0,removed);
+          save(); render(); }); }
+      confirmDelete=null; expandedId=null; editingId=null; }
+    else if(act==="deleteCat"){ const idx=state.categories.findIndex(c=>c.id===cat);
+      const removed=idx>=0?state.categories[idx]:null;
+      state.categories=state.categories.filter(c=>c.id!==cat); confirmDelete=null;
+      if(removed) showUndoToast(`Categoria “${removed.name}” excluída.`,()=>{
+        if(!state.categories.some(c=>c.id===removed.id))
+          state.categories.splice(Math.min(idx,state.categories.length),0,removed);
+        save(); render(); }); }
     else if(act==="renameCat"){ const c=state.categories.find(c=>c.id===cat); const name=prompt("Nome da categoria",c?c.name:"");
       if(c&&name&&name.trim()) c.name=name.trim(); }
     else if(act==="scanItem"){ scanTarget={catId:cat,itemId:id}; openScanner(); return; }
@@ -867,21 +992,23 @@ function bind(){
     state.categories.push({id:uid(),name,items:[]}); save(); render(); };
 }
 
-document.getElementById("checkoutBtn").onclick=()=>{ checkoutOpen=!checkoutOpen; render(); };
-document.getElementById("scanBtn").onclick=()=>{ checkoutOpen=false; scanTarget=null; render(); openScanner(); };
+document.getElementById("checkoutBtn").onclick=()=>{ if(checkoutOpen){ checkoutOpen=false; document.getElementById("checkoutModal").style.display="none"; render(); } else openCheckout(); };
+document.getElementById("manageBtn").onclick=()=>openManage();
 function closeAllModals(){
   document.querySelectorAll(".modal").forEach(m=>m.style.display="none");
-  checkoutOpen=false;
+  checkoutOpen=false; manageOpen=false; restoreConfirm=false;
 }
 document.getElementById("summaryBtn").onclick=()=>{ closeAllModals(); render(); openSummary(); };
 document.getElementById("receiptBtn").onclick=()=>{ closeAllModals(); render(); openReceipt(); };
 document.getElementById("compareBtn").onclick=()=>{ closeAllModals(); render(); openCompare(); };
 // Tela aberta trava a rolagem da lista atras (sem fantasma/sobreposicao).
-new MutationObserver(()=>{
+const modalObserver=new MutationObserver(()=>{
   const anyOpen=[...document.querySelectorAll(".modal")]
     .some(m=>m.style.display&&m.style.display!=="none");
   document.body.classList.toggle("modal-open",anyOpen);
-}).observe(document.body,{attributes:true,subtree:true,attributeFilter:["style"]});
+});
+document.querySelectorAll(".modal").forEach(m=>
+  modalObserver.observe(m,{attributes:true,attributeFilter:["style"]}));
 
 // ---- scanner ----
 // Leitor nativo (BarcodeDetector) quando existe, só com formatos suportados;
@@ -1348,12 +1475,26 @@ async function lookupCode(code){
   if(!result.found&&!anyResponse) result.error="Sem conexão com a base pública. Preencha manualmente.";
   showConfirm(code,result,false);
 }
+function scannedMatchesTarget(scannedText,target){
+  const norm=v=>String(v||"").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"");
+  const scanned=norm(scannedText), targetText=norm(target.name+" "+(target.brand||""));
+  if(!scanned.trim()) return true;
+  const soda=/pepsi|coca|guarana|fanta|sprite|refrigerante|refrig/;
+  if(soda.test(scanned)&&soda.test(targetText)) return true;
+  const stop=new Set(["de","do","da","com","para","pet","un","und","kg","ml","litro","litros"]);
+  const tokens=t=>t.split(/[^a-z0-9]+/).filter(w=>w.length>=3&&!stop.has(w)&&!/^\d+$/.test(w));
+  const a=tokens(scanned), b=tokens(targetText);
+  return a.some(w=>b.some(x=>x===w||(w.length>=4&&x.startsWith(w))||(x.length>=4&&w.startsWith(x))));
+}
 function showConfirm(code,lookup,loading){
   const modal=document.getElementById("confirm"), inner=document.getElementById("confirmInner");
   let existing=null;
   if(code&&!scanTarget) for(const c of state.categories){ const i=c.items.find(i=>i.barcode&&i.barcode===code);
     if(i){ existing={catId:c.id,item:i}; break; } }
   const target=scanTarget?findItem(scanTarget.catId,scanTarget.itemId):null;
+  const scannedName=(lookup&&lookup.name)||(photoInitial&&photoInitial.name)||"";
+  const scannedBrand=(lookup&&lookup.brand)||(photoInitial&&photoInitial.brand)||"";
+  const mismatch=Boolean(target&&scannedName&&!scannedMatchesTarget(scannedName+" "+scannedBrand,target));
   modal.style.display="block";
   inner.innerHTML=`
     <div style="display:flex;justify-content:space-between;align-items:center">
@@ -1371,7 +1512,8 @@ function showConfirm(code,lookup,loading){
         ${loading?'<div class="dim">Buscando na base pública…</div>':""}
         ${lookup&&lookup.found?'<div style="color:var(--accent)">Encontrado na base pública: nome, marca, tamanho e especificações já preenchidos. Confira e corrija se precisar.</div>':""}
         ${lookup&&!lookup.found?`<div style="color:var(--warn)">${esc(lookup.error||"Não está na base pública. Preencha manualmente.")}</div>`:""}
-        ${target?`<div>Vai atualizar: <b>${esc(target.name)}</b></div>`:""}
+        ${target&&!mismatch?`<div>Vai atualizar: <b>${esc(target.name)}</b></div>`:""}
+        ${mismatch?`<div role="alert" style="background:var(--warnbg);color:var(--warn);border-radius:12px;padding:10px 12px;font-weight:700;margin-top:8px">⚠ Você escaneou “${esc(scannedName)}”, mas abriu pelo item “${esc(target.name)}”. O preço e a validade NÃO vão para “${esc(target.name)}” a menos que você escolha atualizar mesmo assim.</div>`:""}
         ${!target&&existing?`<div>Já está na lista: <b>${esc(existing.item.name)}</b></div>`:""}
       </div></div>
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:16px">
@@ -1397,16 +1539,16 @@ function showConfirm(code,lookup,loading){
       <label class="full"><span>Especificações (base pública)</span><input name="specs" value="${esc(lookup&&lookup.specs?lookup.specs:"")}" placeholder="Conteúdo, embalagem, categoria…"></label>
       <label><span>Corredor / localização</span><input name="aisle" value="${esc(photoInitial?photoInitial.aisle:"")}" placeholder="Ex.: Corredor 3"></label>
       <label><span>Quantidade de embalagens pegas</span><input name="qty" type="number" min="1" value="1"></label>
-      ${target?"":`<label><span>Categoria</span><select name="category">${state.categories.map(c=>`<option value="${c.id}">${esc(c.name)}</option>`).join("")}</select></label>`}
+      <label><span>Categoria (se adicionar como novo)</span><select name="category">${state.categories.map(c=>`<option value="${c.id}">${esc(c.name)}</option>`).join("")}</select></label>
     </div>
     <p class="dim" style="font-size:14px">${photoInitial&&photoInitial.imageUrl?"Foto associada ao produto. ":""}${photoInitial&&photoInitial.price!=null?"Preço lido da foto — confira. ":""}${scannedExpiry?"Validade lida — confira na embalagem. ":""}Confira nome, preço e validade na prateleira/embalagem e corrija se precisar.</p>
     <p id="confirmError" class="danger" style="display:none"></p>
     <div style="display:flex;flex-direction:column;gap:8px;margin-top:16px">
-      ${(target||existing)?`<button class="btn primary" type="submit" name="mode" value="existing" style="height:56px">
-        ${target?"Atualizar item e marcar pego":`Atualizar “${esc(existing.item.name)}” e marcar pego`}</button>`:""}
-      ${target?"":`<button class="btn ${existing?"":"primary"}" type="submit" name="mode" value="new" style="height:56px">Adicionar e marcar pego</button>`}
+      ${(target||existing)?`<button class="btn ${mismatch?"":"primary"}" type="submit" name="mode" value="existing" style="height:56px">
+        ${target?(mismatch?`Atualizar “${esc(target.name)}” mesmo assim`:"Atualizar item e marcar pego"):`Atualizar “${esc(existing.item.name)}” e marcar pego`}</button>`:""}
+      <button class="btn ${existing&&!mismatch?"":"primary"}" type="submit" name="mode" value="new" style="height:56px">${mismatch?"Adicionar como novo item (recomendado)":"Adicionar como novo e marcar pego"}</button>
     </div></form>`;
-  document.getElementById("confirmClose").onclick=()=>{ modal.style.display="none"; scanTarget=null; };
+  document.getElementById("confirmClose").onclick=()=>{ modal.style.display="none"; scanTarget=null; photoInitial=null; scannedExpiry=""; };
   { const nameEl=document.querySelector('#confirmForm [name="name"]');
     const sel=document.querySelector('#confirmForm [name="category"]');
     if(nameEl&&sel){ const cid=suggestCategoryId(nameEl.value+" "+(lookup?lookup.categoryHint||"":"")); if(cid) sel.value=cid; } }
@@ -1593,7 +1735,9 @@ function showConfirm(code,lookup,loading){
     const name=String(fd.get("name")||"").trim();
     if(!name&&!target&&!existing){ const er=document.getElementById("confirmError");
       er.textContent="Dê um nome ao produto para guardar na lista."; er.style.display="block"; return; }
-    const apply=i=>{ if(name) i.name=name;
+    const apply=(i,keepName)=>{ if(name&&!keepName) i.name=name;
+      else if(name&&keepName&&seedKey(name)!==seedKey(i.name))
+        i.specs=[i.specs,"Escaneado: "+name].filter(Boolean).join(" · ");
       const brand=String(fd.get("brand")||"").trim(); if(brand) i.brand=brand;
       const size=String(fd.get("size")||"").trim(); if(size){ i.size=size; const parsed=parseSizeText(size);
         if(parsed){ i.measureType=parsed.measureType; i.packageSize=parsed.packageSize; } }
@@ -1620,12 +1764,12 @@ function showConfirm(code,lookup,loading){
       i.checked=true;
       if(state.currentStore.trim()) i.store=state.currentStore.trim();
       return i; };
-    if(mode==="existing"&&target) recordPrice(apply(target));
-    else if(mode==="existing"&&existing) recordPrice(apply(existing.item));
+    if(mode==="existing"&&target) recordPrice(apply(target,true));
+    else if(mode==="existing"&&existing) recordPrice(apply(existing.item,true));
     else{ const suggested=suggestCategoryId(String(fd.get("name")||""));
       const cat=state.categories.find(c=>c.id===(suggested||fd.get("category")))||state.categories[0];
       const item=newItem(name||"Produto"); apply(item); cat.items.push(item); recordPrice(item); }
-    modal.style.display="none"; scanTarget=null; save(); render();
+    modal.style.display="none"; scanTarget=null; photoInitial=null; scannedExpiry=""; save(); render();
   };
 }
 
@@ -1704,8 +1848,13 @@ function openDetail(catId,itemId){
   const delBtn=document.getElementById("detailDelete");
   delBtn.onclick=()=>{
     if(delBtn.dataset.confirm){ const c=state.categories.find(x=>x.id===catId);
+      const idx=c?c.items.findIndex(i=>i.id===itemId):-1;
       if(c) c.items=c.items.filter(i=>i.id!==itemId);
-      modal.style.display="none"; detailRef=null; save(); render(); }
+      modal.style.display="none"; detailRef=null; save(); render();
+      showUndoToast(`“${item.name}” excluído.`,()=>{
+        const cc=state.categories.find(x=>x.id===catId);
+        if(cc&&!cc.items.some(i=>i.id===item.id)) cc.items.splice(Math.min(Math.max(idx,0),cc.items.length),0,item);
+        save(); render(); }); }
     else { delBtn.dataset.confirm="1"; delBtn.textContent=`Confirmar: excluir “${item.name}” da lista?`;
       delBtn.classList.add("dangerbg"); delBtn.style.background=""; }
   };
@@ -2057,8 +2206,14 @@ function openSummary(){
   });
   document.querySelectorAll("[data-remove-confirm]").forEach(el=>el.onclick=()=>{
     const c=state.categories.find(x=>x.id===el.dataset.cat); if(!c) return;
+    const idx=c.items.findIndex(i=>i.id===el.dataset.id);
+    const removed=idx>=0?c.items[idx]:null;
     c.items=c.items.filter(i=>i.id!==el.dataset.id);
     summaryConfirmRemove=null; save(); render(); openSummary();
+    if(removed) showUndoToast(`“${removed.name}” excluído.`,()=>{
+      const cc=state.categories.find(x=>x.id===el.dataset.cat);
+      if(cc&&!cc.items.some(i=>i.id===removed.id)) cc.items.splice(Math.min(idx,cc.items.length),0,removed);
+      save(); render(); openSummary(); });
   });
   const finalizeBtn=document.getElementById("summaryFinalize");
   if(finalizeBtn) finalizeBtn.onclick=()=>{ summaryConfirmFinalize=true; openSummary(); };
