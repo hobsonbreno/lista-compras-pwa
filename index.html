@@ -433,6 +433,7 @@ function nameScore(name){
   if(tokens.length>5&&funcWords>=2) return -1;
   if(tokens.length>4&&t===lower) return -1;
   if(/^(para|como|adicione|misture|coloque|deixe|leve|retire|modo|preparo|instru)/i.test(t)) return -1;
+  if(/\b(você|voce)\s+(deve|precisa|pode)\b/i.test(t)) return -1;
   if(t===t.toUpperCase()&&tokens.length>5) return -1;
   const badTokens=tokens.filter(w=>{const c=w.replace(/[^a-zà-ú]/gi,"");
     return c.length>=4&&(c.match(/[aeiouà-ú]/gi)||[]).length/c.length<0.22;}).length;
@@ -504,7 +505,8 @@ function parseShelfText(text){
     ??kgOf(/(\d+[.,]\d{2})\s*(?:r\$\s*)?\/\s*kg/i);
   const totalMatch=text.match(/(?:total|valor\s*total)[^0-9]{0,12}(\d+[.,]\d{2})/i);
   if(totalMatch) price=parseDec(totalMatch[1]);
-  return {name:name.slice(0,80),nameScore:score,brand:"",size,price,aisle,expiry,weightKg,tareKg,pricePerKg};
+  const cleanName=name.split(":")[0].replace(/\s+\S*\d\S*$/,"").trim();
+  return {name:(nameScore(cleanName)>0?cleanName:"").slice(0,80),nameScore:score,brand:"",size,price,aisle,expiry,weightKg,tareKg,pricePerKg};
 }
 
 function parseSpokenText(raw){
@@ -530,10 +532,16 @@ function parseSpokenText(raw){
   if(aisleMatch) aisle="Corredor "+aisleMatch[1];
   let name=raw.split(/,|\bpreço\b|\bpreco\b|\bvalidade\b|\bcorredor\b/i)[0].trim();
   name=name.replace(/\bsephora\b/gi,"Cepêra").replace(/\bcepera\b/gi,"Cepêra")
-    .replace(/\b(que caldo|ki caldo|ficado|quicaldo|kicaldo)\b/gi,"Kicaldo");
+    .replace(/\b(ricardo\s+)?(que caldo|ki caldo|ficado|quicaldo|kicaldo)\b/gi,"Kicaldo");
   name=name.replace(/\b\d{1,4}[.,]\d{2}\b.*$/,"").replace(/\s+\d+$/,"").trim();
+  name=name.replace(/\s+(zero|um|uma|dois|duas|três|tres|quatro|cinco|seis|sete|oito|nove|dez|onze|doze|treze|catorze|quatorze|quinze|dezesseis|dezessete|dezoito|dezenove|vinte|trinta|quarenta|cinquenta|sessenta|setenta|oitenta|noventa|cem|cento)(\s+e\s+\w+)?\s+reais?(\s+e\s+.*)?$/i,"").trim();
   if(/^(reais?|centavos?)$/i.test(name)) name="";
-  return {name:name.slice(0,80),price,expiry,aisle};
+  let brand="";
+  for(const b of ["Kicaldo","Cepêra"]){
+    if(new RegExp("\\b"+b+"\\b","i").test(name)){ brand=b;
+      name=name.replace(new RegExp("\\s*\\b"+b+"\\b\\s*","i")," ").replace(/\s+/g," ").trim(); }
+  }
+  return {name:name.slice(0,80),brand,size:"",price,expiry,aisle};
 }
 
 
@@ -782,7 +790,11 @@ function showConfirm(code,lookup,loading){
   const fillNote=document.getElementById("fillNote");
   const showFillNote=t=>{ fillNote.textContent=t; fillNote.style.display="block"; };
   const setField=(name,value)=>{ const el=document.querySelector(`#confirmForm [name="${name}"]`);
-    if(el&&value!==null&&value!=="") el.value=value;
+    if(el&&value!==null&&value!==""){
+      if((name==="name"||name==="brand"||name==="size")&&el.value.trim()
+        &&nameScore(el.value)>=nameScore(value)) return;
+      el.value=value;
+    }
     if(name==="name"&&value){const cid=suggestCategoryId(value);
       const sel=document.querySelector('#confirmForm [name="category"]');
       if(cid&&sel) sel.value=cid;} };
@@ -924,7 +936,8 @@ function showConfirm(code,lookup,loading){
       i.checked=true; };
     if(mode==="existing"&&target) apply(target);
     else if(mode==="existing"&&existing) apply(existing.item);
-    else{ const cat=state.categories.find(c=>c.id===fd.get("category"))||state.categories[0];
+    else{ const suggested=suggestCategoryId(String(fd.get("name")||""));
+      const cat=state.categories.find(c=>c.id===(suggested||fd.get("category")))||state.categories[0];
       const item=newItem(name||"Produto"); apply(item); cat.items.push(item); }
     modal.style.display="none"; scanTarget=null; save(); render();
   };
