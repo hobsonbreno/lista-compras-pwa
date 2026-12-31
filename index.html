@@ -385,31 +385,56 @@ async function ocrPhoto(file){
       if(joined.trim()) return joined;
     }
   }catch{}
-  // 2) Tesseract.js sob demanda (baixa uma vez e fica em cache).
+  // 2) Tesseract.js sob demanda, tudo do mesmo CDN rápido (o padrão baixa
+  // o idioma de outro host lento e a leitura morria no mercantil).
   await new Promise((resolve,reject)=>{
     if(window.Tesseract) return resolve();
     const sc=document.createElement("script");
     sc.src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js";
     sc.onload=resolve; sc.onerror=reject; document.head.appendChild(sc);
   });
-  const {data}=await Tesseract.recognize(file,"por");
+  // Pré-processa: amplia, cinza e contraste — etiqueta lê muito melhor assim.
+  let input=file;
+  try{
+    const bitmap=await createImageBitmap(file);
+    const scale=Math.min(2,2000/Math.max(bitmap.width,bitmap.height));
+    const canvas=document.createElement("canvas");
+    canvas.width=Math.round(bitmap.width*scale); canvas.height=Math.round(bitmap.height*scale);
+    const ctx=canvas.getContext("2d");
+    ctx.filter="grayscale(1) contrast(1.35)";
+    ctx.drawImage(bitmap,0,0,canvas.width,canvas.height);
+    input=await new Promise(r=>canvas.toBlob(r,"image/png"))||file;
+  }catch{}
+  const {data}=await Tesseract.recognize(input,"por",{
+    workerPath:"https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/worker.min.js",
+    corePath:"https://cdn.jsdelivr.net/npm/tesseract.js-core@5",
+    langPath:"https://cdn.jsdelivr.net/npm/@tesseract.js-data/por@1.0.0/4.0.0_best_int",
+  });
   return data.text||"";
 }
 function parseShelfText(text){
   const lines=text.split(/\n+/).map(l=>l.trim()).filter(Boolean);
   let price=null,expiry="",aisle="",size="";
-  const priceMatch=text.match(/R\$\s*(\d{1,4}[.,]\d{2})/i)||text.match(/\b(\d{1,4},\d{2})\b/);
+  // Preço unitário: prefere o valor junto de "R$"; ignora preço por kg.
+  const priceMatch=text.match(/R\$\s*(\d{1,4}[.,]\d{2})/i)
+    ||text.match(/(?:pre[cç]o|unidade|varejo)[^0-9]{0,20}(\d{1,4}[.,]\d{2})/i)
+    ||text.match(/\b(\d{1,4},\d{2})\b/);
   if(priceMatch) price=parseDec(priceMatch[1]);
-  const dateMatch=text.match(/(?:val|validade|venc)[^0-9]{0,12}(\d{2})\/(\d{2})\/(\d{4})/i)
-    ||text.match(/\b(\d{2})\/(\d{2})\/(20\d{2})\b/);
-  if(dateMatch) expiry=`${dateMatch[3]}-${dateMatch[2]}-${dateMatch[1]}`;
+  const dateMatch=text.match(/(?:val|validade|venc)[^0-9]{0,12}(\d{2})[\/.](\d{2})[\/.](20\d{2}|\d{2})/i)
+    ||text.match(/\b(\d{2})[\/.](\d{2})[\/.](20\d{2})\b/);
+  if(dateMatch){ const yy=dateMatch[3].length===2?"20"+dateMatch[3]:dateMatch[3];
+    expiry=`${yy}-${dateMatch[2]}-${dateMatch[1]}`; }
   const aisleMatch=text.match(/corredor\s*([0-9]+[a-z]?)/i);
   if(aisleMatch) aisle="Corredor "+aisleMatch[1];
   const sizeMatch=text.match(/\b(\d+(?:[.,]\d+)?\s*(?:kg|g|ml|l))\b/i);
   if(sizeMatch) size=sizeMatch[1].replace(/\s+/g," ");
-  const name=lines
-    .filter(l=>l.length>=4&&!/R\$|corredor|validade|venc/i.test(l)&&!/^\d+[.,\d\s]*$/.test(l))
-    .sort((a,b)=>b.length-a.length)[0]||"";
+  // Nome: linha com letras e (idealmente) a gramatura, sem preço/validade.
+  const candidates=lines.filter(l=>/[a-zà-ú]{3}/i.test(l)
+    &&!/R\$|corredor|validade|venc|pre[cç]o|unidade|varejo|atacado/i.test(l)
+    &&!/^\d+[.,\d\s]*$/.test(l));
+  const name=(candidates.find(l=>/\d+\s*(kg|g|ml|l)\b/i.test(l))
+    ||candidates.sort((a,b)=>b.length-a.length)[0]||"")
+    .replace(/\s+/g," ").trim();
   return {name:name.slice(0,80),brand:"",size,price,aisle,expiry};
 }
 async function registerByPhoto(file){
@@ -429,13 +454,14 @@ async function registerByPhoto(file){
           code=parsed.code; scannedExpiry=scannedExpiry||parsed.expiry;
         }catch{} finally{ URL.revokeObjectURL(url); } } } }
   }catch{}
+  const photoUrl=await compressPhoto(file).catch(()=>null);
   try{
     const text=await ocrPhoto(file);
     const parsed=parseShelfText(text);
-    photoInitial={name:parsed.name,brand:"",size:parsed.size,price:parsed.price,aisle:parsed.aisle};
+    photoInitial={name:parsed.name,brand:"",size:parsed.size,price:parsed.price,aisle:parsed.aisle,imageUrl:photoUrl};
     if(!scannedExpiry&&parsed.expiry) scannedExpiry=parsed.expiry;
   }catch{
-    photoInitial={name:"",brand:"",size:"",price:null,aisle:""};
+    photoInitial={name:"",brand:"",size:"",price:null,aisle:"",imageUrl:photoUrl};
   }
   if(code) lookupCode(code); else showConfirm("",null,false);
 }
@@ -521,9 +547,8 @@ document.getElementById("scanPhoto").onchange=async e=>{
       }
     }
   }catch{}
-  status.textContent="";
-  err.textContent="Não li o código nessa foto. Tente mais de perto, sem reflexo, ou digite o número abaixo.";
-  err.style.display="block";
+  status.textContent="Código não lido. Lendo a foto do produto…";
+  registerByPhoto(file);
 };
 
 // ---- busca na base pública + confirmação ----
@@ -555,7 +580,7 @@ function showConfirm(code,lookup,loading){
       <h2 style="margin:8px 0">Produto escaneado</h2>
       <button class="iconbtn" id="confirmClose" type="button" aria-label="Cancelar" style="background:var(--alt)">✕</button></div>
     <div class="card">
-      ${lookup&&lookup.imageUrl?`<img src="${esc(lookup.imageUrl)}" alt="${esc(lookup.name||"Foto do produto")}">`
+      ${(photoInitial&&photoInitial.imageUrl)||(lookup&&lookup.imageUrl)?`<img src="${esc((photoInitial&&photoInitial.imageUrl)||lookup.imageUrl)}" alt="${esc((lookup&&lookup.name)||"Foto do produto")}">`
         :`<div style="width:96px;height:96px;border-radius:12px;background:var(--alt);display:flex;align-items:center;justify-content:center;font-size:40px">▦</div>`}
       <div><div class="dim" style="font-size:14px">Código de barras</div>
         <div style="font-size:18px;font-weight:700">${esc(code)}</div>
@@ -575,7 +600,7 @@ function showConfirm(code,lookup,loading){
       <label><span>Quantidade</span><input name="qty" type="number" min="1" value="1"></label>
       ${target?"":`<label><span>Categoria</span><select name="category">${state.categories.map(c=>`<option value="${c.id}">${esc(c.name)}</option>`).join("")}</select></label>`}
     </div>
-    <p class="dim" style="font-size:14px">${scannedExpiry?"Validade lida do QR Code — confira na embalagem. ":""}Preço não vem do código; validade só vem quando está no QR Code (GS1). Confira na prateleira e na embalagem.</p>
+    <p class="dim" style="font-size:14px">${photoInitial&&photoInitial.imageUrl?"Foto associada ao produto. ":""}${photoInitial&&photoInitial.price!=null?"Preço lido da foto — confira. ":""}${scannedExpiry?"Validade lida — confira na embalagem. ":""}Confira nome, preço e validade na prateleira/embalagem e corrija se precisar.</p>
     <p id="confirmError" class="danger" style="display:none"></p>
     <div style="display:flex;flex-direction:column;gap:8px;margin-top:16px">
       ${(target||existing)?`<button class="btn primary" type="submit" name="mode" value="existing" style="height:56px">
@@ -598,7 +623,9 @@ function showConfirm(code,lookup,loading){
       const price=parseDec(fd.get("price")); if(price!=null){ i.pricing="unit"; i.unitPrice=price;
         i.pricePerBase=computePerBase(i.measureType,i.packageSize,price); }
       i.qty=Math.max(1,Number(fd.get("qty"))||1);
-      if(lookup&&lookup.imageUrl) i.imageUrl=lookup.imageUrl; i.checked=true; };
+      if(photoInitial&&photoInitial.imageUrl) i.imageUrl=photoInitial.imageUrl;
+      else if(lookup&&lookup.imageUrl) i.imageUrl=lookup.imageUrl;
+      i.checked=true; };
     if(mode==="existing"&&target) apply(target);
     else if(mode==="existing"&&existing) apply(existing.item);
     else{ const cat=state.categories.find(c=>c.id===fd.get("category"))||state.categories[0];
@@ -704,7 +731,7 @@ function openSummary(){
 document.getElementById("summaryBtn").onclick=openSummary;
 
 save(); render();
-if("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(()=>{});
+if("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").then(r=>r.update()).catch(()=>{});
 </script>
 </body>
 </html>
