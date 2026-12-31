@@ -705,6 +705,9 @@ async function openScanner(){
   const modal=document.getElementById("scanner"), err=document.getElementById("scanError"),
         status=document.getElementById("scanStatus");
   modal.style.display="block"; err.style.display="none"; status.textContent="Abrindo a câmera…";
+  const manualEl=document.getElementById("manualCode");
+  manualEl.placeholder=receiptScan?"Ou cole o link do QR / chave de 44 dígitos":"Ou digite/cole o código";
+  manualEl.setAttribute("aria-label",receiptScan?"Colar link do QR Code ou digitar a chave fiscal da nota":"Digitar código de barras");
   if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){
     status.textContent="";
     err.textContent="Este navegador/webview não libera câmera ao vivo para a página. Use o botão “Tirar foto do código” — ele abre a câmera do aparelho e lê o código da foto.";
@@ -1311,6 +1314,40 @@ document.getElementById("summaryBtn").onclick=openSummary;
 // Lê a nota (QR, foto via OCR do aparelho ou texto colado), compara com o
 // carrinho pego e aponta preço diferente da prateleira, item pego sem
 // nota, item na nota não pego e quantidade cobrada maior (duplicado).
+// Chave fiscal da NFC-e: 44 dígitos (aceita blocos de 4 com espaços).
+// Consulta oficial SEFAZ-CE; a consulta manual pela chave pede captcha
+// lá, o QR da nota já traz o acesso.
+const SEFAZ_CE_URL="https://nfce.sefaz.ce.gov.br/pages/consultaNota.jsf";
+function extractAccessKey(content){
+  const raw=String(content||"").trim();
+  try{ const u=new URL(raw);
+    for(const param of ["p","chNFe","chave","chaveAcesso"]){
+      const d=(u.searchParams.get(param)||"").split("|")[0].replace(/\D/g,"");
+      if(d.length===44) return d;
+    } }catch{}
+  const g=raw.match(/(?:\d{4}[ .-]?){10}\d{4}/);
+  if(g) return g[0].replace(/\D/g,"");
+  const plain=raw.match(/\d{44}/);
+  return plain?plain[0]:"";
+}
+function formatAccessKey(k){ return String(k||"").replace(/(\d{4})(?=\d)/g,"$1 "); }
+function accessKeyDvOk(k){
+  if(!/^\d{44}$/.test(k)) return false;
+  let sum=0,weight=2;
+  for(let i=42;i>=0;i--){ sum+=Number(k[i])*weight; weight=weight===9?2:weight+1; }
+  const rest=sum%11;
+  return (rest===0||rest===1?0:11-rest)===Number(k[43]);
+}
+function accessKeyProblem(k){
+  if(!k) return "";
+  if(k.length<44) return "Faltam "+(44-k.length)+" dígitos ("+k.length+" de 44).";
+  if(!accessKeyDvOk(k)) return "Dígito verificador não confere: confira os 44 dígitos da nota.";
+  if(k.slice(20,22)!=="65") return "Essa chave não é de NFC-e (modelo 65). Confira a nota do caixa.";
+  if(k.slice(0,2)!=="23") return "Chave de outro estado (não é Ceará): a consulta da SEFAZ-CE pode não encontrar; foto/texto da nota conferem do mesmo jeito.";
+  return "";
+}
+let receiptKey="", receiptFallback=null, receiptCopied=false;
+
 function parseReceiptText(text){
   const items=[]; let total=null, store="";
   const moneyRe=/(\d{1,3}(?:\.\d{3})*,\d{2}|\d+\.\d{2})/g;
@@ -1405,30 +1442,56 @@ function compareReceipt(receipt){
   return {divergences,okCount,cartTotal,receiptTotal,pickedCount:picked.length};
 }
 let receiptError="";
-function saveReceipt(parsed,source){
+function saveReceipt(parsed,source,accessKey){
   if(!parsed.items.length){
     receiptError="Não consegui ler itens nessa nota. Tente foto mais perto, com luz, ou cole o texto da nota.";
     openReceipt(); return;
   }
-  state.receiptCheck={checkedAt:Date.now(),source,store:parsed.store||"",total:parsed.total,items:parsed.items};
-  receiptError=""; save(); openReceipt();
+  state.receiptCheck={checkedAt:Date.now(),source,accessKey:accessKey||"",store:parsed.store||"",total:parsed.total,items:parsed.items};
+  receiptError=""; receiptFallback=null; save(); openReceipt();
+}
+async function fetchReceiptItems(url){
+  try{
+    const res=await fetch(url);
+    if(!res.ok) return null;
+    const html=await res.text();
+    const text=html.replace(/<script[\s\S]*?<\/script>/gi," ").replace(/<style[\s\S]*?<\/style>/gi," ")
+      .replace(/<[^>]+>/g,"\n").replace(/&nbsp;/gi," ").replace(/&amp;/gi,"&");
+    const parsed=parseReceiptText(text);
+    return parsed.items.length?parsed:null;
+  }catch{ return null; }
+}
+async function handleReceiptKey(key){
+  receiptKey=key; receiptCopied=false;
+  if(!accessKeyDvOk(key)){
+    receiptError="A chave "+formatAccessKey(key)+" não passou no dígito verificador. Confira os 44 dígitos impressos na nota e tente de novo.";
+    receiptFallback=null; openReceipt(); return;
+  }
+  const parsed=await fetchReceiptItems(SEFAZ_CE_URL+"?p="+key+"|2|1|1")
+    || await fetchReceiptItems(SEFAZ_CE_URL+"?chNFe="+key);
+  if(parsed){ saveReceipt(parsed,"chave",key); return; }
+  receiptError="Não consegui ler os itens direto da SEFAZ-CE (a consulta pela chave pede o código captcha na página oficial). Abra a consulta oficial, cole a chave "+formatAccessKey(key)+", resolva o captcha e depois cole aqui o texto da nota — ou tire foto da nota impressa.";
+  receiptFallback={accessKey:key,officialUrl:SEFAZ_CE_URL};
+  openReceipt();
 }
 async function handleReceiptQr(content){
+  const key=extractAccessKey(content);
+  if(key) receiptKey=key;
   if(/^https?:\/\//i.test(content)){
-    try{
-      const res=await fetch(content);
-      if(res.ok){
-        const html=await res.text();
-        const text=html.replace(/<script[\s\S]*?<\/script>/gi," ").replace(/<style[\s\S]*?<\/style>/gi," ")
-          .replace(/<[^>]+>/g,"\n").replace(/&nbsp;/gi," ").replace(/&amp;/gi,"&");
-        const parsed=parseReceiptText(text);
-        if(parsed.items.length){ saveReceipt(parsed,"qr"); return; }
-      }
-    }catch{}
-    receiptError="Li o QR Code, mas a consulta da SEFAZ não devolveu os itens aqui. Tire uma foto da nota impressa ou cole o texto dela para conferir.";
+    let official=false;
+    try{ const h=new URL(content).hostname; official=h==="gov.br"||h.endsWith(".gov.br"); }catch{}
+    if(official){
+      const parsed=await fetchReceiptItems(content);
+      if(parsed){ saveReceipt(parsed,"qr",key); return; }
+    }
+    receiptError=key
+      ? "Li o QR Code (chave "+formatAccessKey(key)+"), mas a consulta da SEFAZ não devolveu os itens aqui. Abra a consulta oficial pelo botão abaixo, ou tire foto da nota impressa / cole o texto dela para conferir."
+      : "Li o QR Code, mas a consulta da SEFAZ não devolveu os itens aqui. Abra a consulta oficial pelo botão abaixo, ou tire foto da nota impressa / cole o texto dela para conferir.";
+    receiptFallback={accessKey:key,officialUrl:official?content:SEFAZ_CE_URL};
     openReceipt(); return;
   }
-  saveReceipt(parseReceiptText(content),"qr");
+  if(key && content.replace(/\D/g,"").length<=48){ handleReceiptKey(key); return; }
+  saveReceipt(parseReceiptText(content),"qr",key);
 }
 async function handleReceiptPhoto(file){
   try{
@@ -1447,15 +1510,33 @@ function openReceipt(){
     <div style="display:flex;justify-content:space-between;align-items:center">
       <h2 style="margin:8px 0">Confere da nota fiscal</h2>
       <button class="iconbtn" id="receiptClose" type="button" aria-label="Fechar confere da nota" style="background:var(--alt)">✕</button></div>
-    <p class="dim">Escaneie o QR Code da NFC-e, tire foto da nota ou cole o texto dela. Eu comparo com o carrinho pego e aponto preço diferente do da prateleira, item pego que não veio na nota, item na nota que não foi pego e quantidade cobrada maior (duplicado no caixa).</p>
+    <p class="dim">Escaneie o QR Code da NFC-e, digite a chave fiscal de 44 dígitos (consulta oficial na SEFAZ-CE), tire foto da nota ou cole o texto dela. Eu comparo com o carrinho pego e aponto preço diferente do da prateleira, item pego que não veio na nota, item na nota que não foi pego e quantidade cobrada maior (duplicado no caixa).</p>
     <div style="display:grid;gap:8px">
       <button class="btn primary" id="receiptScan" type="button" style="min-height:56px;font-size:18px">▦ Escanear QR Code da nota</button>
+      <label><span>Ou digite a chave fiscal da nota (44 dígitos, pode colar com espaços)</span>
+        <input id="receiptKey" inputmode="numeric" autocomplete="off" aria-label="Chave fiscal da nota, 44 dígitos"
+          placeholder="0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000"
+          value="${esc(formatAccessKey(receiptKey))}" style="width:100%;font-size:18px"></label>
+      <p id="receiptKeyMsg" class="dim" style="margin:0;font-weight:700" aria-live="polite"></p>
+      <button class="btn" id="receiptKeyBtn" type="button" style="background:var(--alt);min-height:52px">Buscar nota pela chave (SEFAZ-CE)</button>
       <div class="btn" style="position:relative;display:flex;align-items:center;justify-content:center;background:var(--alt);min-height:56px;font-size:18px">📷 Foto da nota fiscal
         <input type="file" accept="image/*" capture="environment" id="receiptPhoto" aria-label="Tirar foto da nota fiscal" style="position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer"></div>
       <label><span>Ou cole o texto/link da nota</span>
         <textarea id="receiptText" rows="4" placeholder="Cole aqui o texto da NFC-e ou o link do QR Code…" style="width:100%"></textarea></label>
       <button class="btn" id="receiptPaste" type="button" style="background:var(--alt);min-height:52px">Conferir texto colado</button>
       ${receiptError?`<p role="alert" style="background:var(--warnbg);color:var(--warn);border-radius:12px;padding:10px 12px;font-weight:700">${esc(receiptError)}</p>`:""}
+      ${receiptFallback?`
+      <div style="background:var(--surface);border-radius:16px;padding:16px">
+        <b>Consulta oficial na SEFAZ-CE</b>
+        <p class="dim" style="font-size:14px">A SEFAZ pede o código captcha na consulta pela chave, então essa parte é manual: copie a chave, abra a consulta oficial, cole a chave, resolva o captcha e depois cole aqui o texto da nota (campo acima) ou tire foto da nota impressa. Eu comparo com o carrinho do mesmo jeito.</p>
+        ${receiptFallback.accessKey?`<input readonly aria-label="Chave fiscal para copiar" value="${esc(formatAccessKey(receiptFallback.accessKey))}"
+          onfocus="this.select()" style="width:100%;text-align:center;font-weight:800">`:""}
+        <div style="display:grid;gap:8px;margin-top:8px">
+          ${receiptFallback.accessKey?`<button class="btn" id="receiptCopyKey" type="button" style="background:var(--alt)">${receiptCopied?"✓ Chave copiada":"Copiar chave"}</button>`:""}
+          <a class="btn primary" href="${esc(receiptFallback.officialUrl)}" target="_blank" rel="noreferrer"
+            style="display:flex;align-items:center;justify-content:center;text-decoration:none;min-height:52px">Abrir consulta oficial SEFAZ-CE</a>
+        </div>
+      </div>`:""}
     </div>
     ${receipt&&report?`
     <h3 style="margin:20px 0 8px">Relatório${receipt.store?" · "+esc(receipt.store):""}</h3>
@@ -1464,7 +1545,7 @@ function openReceipt(){
       <p style="display:flex;justify-content:space-between;margin:4px 0"><span class="dim">Carrinho pego (${report.pickedCount} itens)</span><b>${money(report.cartTotal)}</b></p>
       <p style="display:flex;justify-content:space-between;margin:4px 0"><span class="dim">Diferença (nota − carrinho)</span>
         <b style="color:${Math.abs(report.receiptTotal-report.cartTotal)<0.01?"var(--ok)":"var(--danger)"}">${money(report.receiptTotal-report.cartTotal)}</b></p>
-      <p class="dim" style="font-size:14px">${report.okCount} ${report.okCount===1?"item conferiu":"itens conferiram"} sem divergência · ${receipt.items.length} itens na nota · conferido em ${new Date(receipt.checkedAt).toLocaleString("pt-BR")}</p>
+      <p class="dim" style="font-size:14px">${report.okCount} ${report.okCount===1?"item conferiu":"itens conferiram"} sem divergência · ${receipt.items.length} itens na nota · ${receipt.accessKey?"chave "+esc(formatAccessKey(receipt.accessKey))+" · ":""}conferido em ${new Date(receipt.checkedAt).toLocaleString("pt-BR")}</p>
     </div>
     ${report.divergences.length===0
       ?`<p style="background:var(--okbg);color:var(--ok);border-radius:16px;padding:16px;text-align:center;font-size:18px;font-weight:800">✓ Nenhuma divergência: a nota bate com o carrinho.</p>`
@@ -1491,8 +1572,30 @@ function openReceipt(){
   document.getElementById("receiptPaste").onclick=()=>{
     const t=document.getElementById("receiptText").value.trim();
     if(!t){ receiptError="Cole o texto ou o link da nota primeiro."; openReceipt(); return; }
+    const digits=t.replace(/\D/g,"");
     if(/^https?:\/\//i.test(t)) handleReceiptQr(t);
-    else saveReceipt(parseReceiptText(t),"texto");
+    else if(digits.length===44&&t.length<=60) handleReceiptKey(digits);
+    else saveReceipt(parseReceiptText(t),"texto",extractAccessKey(t));
+  };
+  const keyEl=document.getElementById("receiptKey"), keyMsg=document.getElementById("receiptKeyMsg"),
+        keyBtn=document.getElementById("receiptKeyBtn");
+  const paintKey=()=>{
+    const k=keyEl.value.replace(/\D/g,"").slice(0,44);
+    receiptKey=k; receiptCopied=false;
+    keyEl.value=formatAccessKey(k);
+    const problem=accessKeyProblem(k);
+    keyMsg.textContent=k?(problem||"✓ Chave válida (44 dígitos, dígito verificador confere)."):"";
+    keyMsg.style.color=problem?"var(--warn)":"var(--ok)";
+    keyBtn.disabled=!(k.length===44&&accessKeyDvOk(k));
+    keyBtn.style.opacity=keyBtn.disabled?"0.5":"1";
+  };
+  keyEl.oninput=paintKey; paintKey();
+  keyBtn.onclick=()=>{ if(receiptKey.length===44) handleReceiptKey(receiptKey); };
+  const copyBtn=document.getElementById("receiptCopyKey");
+  if(copyBtn) copyBtn.onclick=async()=>{
+    try{ await navigator.clipboard.writeText(receiptFallback.accessKey); receiptCopied=true; }
+    catch{ receiptCopied=false; }
+    openReceipt();
   };
 }
 
