@@ -412,6 +412,23 @@ async function ocrPhoto(file){
   });
   return data.text||"";
 }
+
+// Nota de qualidade de um nome lido: lixo de OCR (símbolos, letras soltas,
+// sem vogais) recebe nota baixa e nunca preenche o campo.
+function nameScore(name){
+  const t=String(name||"").trim();
+  if(t.length<3) return -1;
+  const letters=(t.match(/[a-zà-ú]/gi)||[]).length;
+  const symbols=(t.match(/[^a-zà-ú0-9\s.,\-\/]/gi)||[]).length;
+  const tokens=t.split(/\s+/).filter(Boolean);
+  const single=tokens.filter(w=>w.replace(/[^a-zà-ú]/gi,"").length===1).length;
+  const words=tokens.filter(w=>/[a-zà-ú]{3}/i.test(w)&&/[aeiouà-ú]/i.test(w)).length;
+  if(letters/t.length<0.55) return -1;
+  if(symbols>2) return -1;
+  if(words===0) return -1;
+  if(single>Math.max(1,tokens.length/3)) return -1;
+  return words*10+letters-single*6-symbols*8;
+}
 function parseShelfText(text){
   const lines=text.split(/\n+/).map(l=>l.trim()).filter(Boolean);
   let price=null,expiry="",aisle="",size="";
@@ -431,10 +448,13 @@ function parseShelfText(text){
   // Nome: linha com letras e (idealmente) a gramatura, sem preço/validade.
   const candidates=lines.filter(l=>/[a-zà-ú]{3}/i.test(l)
     &&!/R\$|corredor|validade|venc|pre[cç]o|unidade|varejo|atacado|tara|peso|total/i.test(l)
-    &&!/^\d+[.,\d\s]*$/.test(l));
-  const name=(candidates.find(l=>/\d+\s*(kg|g|ml|l)\b/i.test(l))
-    ||candidates.sort((a,b)=>b.length-a.length)[0]||"")
-    .replace(/\s+/g," ").trim();
+    &&!/^\d+[.,\d\s]*$/.test(l))
+    .map(l=>({l:l.replace(/\s+/g," ").trim(),
+      score:nameScore(l)+(/\d+\s*(kg|g|ml|l)\b/i.test(l)?15:0)+(l===l.toUpperCase()&&l.split(/\s+/).length<=4?12:0)}))
+    .filter(c=>c.score>0)
+    .sort((a,b)=>b.score-a.score);
+  const name=candidates[0]?candidates[0].l:"";
+  const score=candidates[0]?candidates[0].score:0;
   // Etiqueta de balança: tara, peso, R$/kg e total.
   const kgOf=re=>{ const m=text.match(re); return m?parseDec(m[1]):null; };
   const tareKg=kgOf(/tara[^0-9]{0,10}(\d+[.,]\d+)\s*kg/i);
@@ -445,7 +465,7 @@ function parseShelfText(text){
     ??kgOf(/(\d+[.,]\d{2})\s*(?:r\$\s*)?\/\s*kg/i);
   const totalMatch=text.match(/(?:total|valor\s*total)[^0-9]{0,12}(\d+[.,]\d{2})/i);
   if(totalMatch) price=parseDec(totalMatch[1]);
-  return {name:name.slice(0,80),brand:"",size,price,aisle,expiry,weightKg,tareKg,pricePerKg};
+  return {name:name.slice(0,80),nameScore:score,brand:"",size,price,aisle,expiry,weightKg,tareKg,pricePerKg};
 }
 
 function parseSpokenText(raw){
