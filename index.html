@@ -462,7 +462,22 @@ function bestDeals(){
     .map(rows=>({best:rows[0],worst:rows[rows.length-1],saving:rows[rows.length-1].comparable-rows[0].comparable}))
     .filter(d=>d.saving>0.005).sort((a,b)=>b.saving-a.saving).slice(0,3);
 }
+// Ao sair de um campo de texto (change/blur), redesenhar na hora destroi
+// o botao que a pessoa esta tocando (Minimizar do Caixa, nome da
+// categoria) antes do clique completar: o primeiro toque era engolido e
+// parecia que minimizar nao funcionava. O valor ja foi salvo no estado;
+// so o redesenho espera o toque terminar.
+let renderTimer=null;
+function renderSoon(){
+  clearTimeout(renderTimer);
+  renderTimer=setTimeout(()=>{
+    const a=document.activeElement;
+    if(a&&/INPUT|SELECT|TEXTAREA/.test(a.tagName)) return; // outro campo: o change dele reagenda
+    render();
+  },450);
+}
 function render(){
+  clearTimeout(renderTimer); renderTimer=null;
   const t=totals(), pct=t.total?Math.round(t.picked/t.total*100):0;
   let h=`<section><div style="display:flex;justify-content:space-between;align-items:end">
     <div><div class="big">${t.picked} de ${t.total} itens</div>
@@ -546,10 +561,11 @@ function render(){
     const collapsed=collapsedCats.has(cat.id);
     h+=`<section><h2><button data-act="toggleCat" data-cat="${cat.id}" type="button" aria-expanded="${!collapsed}"
       aria-label="${collapsed?"Expandir":"Recolher"} categoria ${esc(cat.name)}"
-      style="background:none;border:0;padding:4px 0;font:inherit;color:inherit;display:flex;align-items:center;gap:8px;text-align:left;min-height:44px">
+      style="background:none;border:0;padding:4px 0;font:inherit;color:inherit;display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;text-align:left;min-height:44px">
       <span aria-hidden="true" style="color:var(--dim);display:inline-block;${collapsed?"transform:rotate(-90deg)":""}">▾</span>
-      <span>${esc(cat.name)}</span><span class="count">${pickedInCat}/${cat.items.length}</span>
-      ${collapsed?`<span style="font-size:13px;font-weight:600;color:var(--dim)">recolhida · toque para expandir</span>`:""}
+      <span style="white-space:nowrap">${esc(cat.name)}</span><span class="count">${pickedInCat}/${cat.items.length}</span>
+      <span style="font-size:12px;font-weight:800;border-radius:99px;padding:3px 10px;white-space:nowrap;background:${collapsed?"var(--accent)":"var(--alt)"};color:${collapsed?"var(--on-accent)":"var(--dim)"}">${collapsed?"▸ Expandir":"▾ Recolher"}</span>
+      ${collapsed?`<span style="flex-basis:100%;font-size:13px;font-weight:600;color:var(--dim)">recolhida · toque para expandir</span>`:""}
       </button><span class="spacer"></span>
       <button class="iconbtn" data-act="renameCat" data-cat="${cat.id}" type="button" aria-label="Renomear ${esc(cat.name)}">✎</button>
       ${confirmDelete===cat.id
@@ -626,11 +642,11 @@ function render(){
       ${state.budgetGoal!=null&&state.checkoutValue!=null&&state.budgetGoal-state.checkoutValue>0.005?`<p style="font-weight:700">Pelo valor cobrado no caixa (${money(state.checkoutValue)}), ainda resta ${money(state.budgetGoal-state.checkoutValue)} da meta de ${money(state.budgetGoal)}.</p>`:""}`;
     const goalInput=document.getElementById("budgetGoal");
     goalInput.addEventListener("input",()=>{ state.budgetGoal=parseDec(goalInput.value); save(); });
-    goalInput.addEventListener("change",render);
+    goalInput.addEventListener("change",renderSoon);
     const input=document.getElementById("checkoutValue");
     input.addEventListener("input",()=>{ state.checkoutValue=parseDec(input.value); save();
       document.getElementById("footTotal").textContent=money(totals().pickedSum); });
-    input.addEventListener("change",render);
+    input.addEventListener("change",renderSoon);
     const minBtn=document.getElementById("checkoutMinimize");
     if(minBtn) minBtn.onclick=()=>{ checkoutOpen=false; render(); };
   }
@@ -786,7 +802,7 @@ function bind(){
     save(); render();
   });
   const homeGoal=document.getElementById("homeGoal");
-  if(homeGoal) homeGoal.addEventListener("change",()=>{ state.budgetGoal=parseDec(homeGoal.value); save(); render(); });
+  if(homeGoal) homeGoal.addEventListener("change",()=>{ state.budgetGoal=parseDec(homeGoal.value); save(); renderSoon(); });
   const shareOpt=document.getElementById("shareOptIn");
   if(shareOpt) shareOpt.onchange=()=>{ state.sharePricesOptIn=shareOpt.checked; save(); render(); };
   const shareBtn=document.getElementById("sharePricesBtn");
@@ -814,7 +830,7 @@ function bind(){
       const v=state.currentStore.trim(); state.currentStore=v;
       if(v&&isPlausibleStoreName(v)&&!state.stores.some(x=>normalizeKeyText(x)===normalizeKeyText(v))) state.stores=[...state.stores,v].slice(-50);
       if(v&&pendingGeo) state.storeLocations=[...(state.storeLocations||[]).filter(l=>normalizeKeyText(l.store)!==normalizeKeyText(v)),{store:v,lat:pendingGeo.lat,lon:pendingGeo.lon}].slice(-50);
-      save(); render();
+      save(); renderSoon();
     });
   }
   document.querySelectorAll("[data-field]").forEach(el=>el.onchange=()=>{
@@ -829,7 +845,7 @@ function bind(){
       else { i.packageType="unidade"; i.measureType=t; i.pricing="unit"; }
       i.pricePerBase=computePerBase(i.measureType,i.packageSize,i.unitPrice);
     }
-    save(); render(); });
+    save(); if(el.tagName==="SELECT") render(); else renderSoon(); });
   document.querySelectorAll("[data-dec]").forEach(el=>el.onchange=()=>{
     const i=findItem(el.dataset.cat,el.dataset.id); if(!i) return;
     const v=parseDec(el.value), f=el.dataset.dec;
@@ -838,7 +854,7 @@ function bind(){
     if(f==="tareKg"&&v!=null&&v>1) i.tareKg=v/1000;
     else if(f==="pricePerBase"){ i.pricePerBase=v; const b=packageBase(i.measureType,i.packageSize); if(b!=null) i.unitPrice=v==null?null:v*b; }
     else { i[f]=v; if(f==="unitPrice"||f==="packageSize") i.pricePerBase=computePerBase(i.measureType,i.packageSize,i.unitPrice); }
-    save(); render(); });
+    save(); renderSoon(); });
   document.querySelectorAll("[data-photo]").forEach(el=>el.onchange=async()=>{
     const file=el.files&&el.files[0]; if(!file) return;
     const i=findItem(el.dataset.cat,el.dataset.photo); if(!i) return;
